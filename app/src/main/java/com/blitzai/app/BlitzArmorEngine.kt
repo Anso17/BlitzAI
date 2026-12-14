@@ -144,7 +144,8 @@ object BlitzArmorEngine {
                 fun heatPen(start: Double): Double {
                     val afterScreen = start - screenEffective
                     if (afterScreen <= 0.0) return afterScreen
-                    val afterGap = afterScreen * (1.0 - 0.05 * (plate.screenGapCm / 10.0))
+                    val gapRetention = (1.0 - 0.05 * (plate.screenGapCm / 10.0)).coerceIn(0.0, 1.0)
+                    val afterGap = afterScreen * gapRetention
                     return afterGap - mainEffective
                 }
                 val low = heatPen(lowStart)
