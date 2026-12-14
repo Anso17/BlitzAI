@@ -16,7 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization\nimport androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
@@ -111,7 +112,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     engine = created
                     conversation = created.createConversation(
                         ConversationConfig(systemInstruction = Contents.of(
-                            "Ты — Blitz AI, русскоязычный тренер по World of Tanks Blitz. Отвечай естественно, короткими абзацами, без случайных цифр, звёздочек и псевдотаблиц. Не выдумывай характеристики, урон, пробитие, перезарядку, позиции и механику. Если не уверен — прямо скажи об этом и попроси уточнить танк, карту или ситуацию. Давай практические советы с учётом класса танка, укрытий, мини-карты и поддержки союзников."
+                            "Ты — Blitz AI, русскоязычный тренер по Tanks Blitz от Lesta Games. Отвечай естественно, короткими абзацами, без случайных цифр, звёздочек и псевдотаблиц. Не выдумывай характеристики, урон, пробитие, перезарядку, позиции и механику. Если не уверен — прямо скажи об этом и попроси уточнить танк, карту или ситуацию. Давай практические советы с учётом класса танка, укрытий, мини-карты и поддержки союзников."
                         ))
                     )
                     _state.update { it.copy(status = "Gemma 4 E2B-it готова · офлайн", ready = true, error = null) }
@@ -251,7 +252,8 @@ fun BlitzAiApp() {
                     Section.COACH -> CoachScreen()
                     Section.TACTICS -> TacticsScreen()
                     Section.STATS -> StatsScreen()
-                    Section.TANKS -> TanksScreen()\n                    Section.ARMOR -> ArmorInspectorScreen()
+                    Section.TANKS -> TanksScreen()
+                    Section.ARMOR -> ArmorInspectorScreen()
                 }
             }
             NavigationBar(containerColor = Panel) {
