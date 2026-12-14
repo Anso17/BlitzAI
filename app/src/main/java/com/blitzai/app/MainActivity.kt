@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -366,17 +367,25 @@ private fun SimpleScreen(title: String, description: String) {
  }
 }
 @Composable private fun StatsScreen() {
- var damage by remember { mutableStateOf("") }; var wins by remember { mutableIntStateOf(0) }; var battles by remember { mutableIntStateOf(0) }; var totalDamage by remember { mutableIntStateOf(0) }
+ val context=LocalContext.current
+ val prefs=remember { context.getSharedPreferences("blitz_stats",0) }
+ var damage by remember { mutableStateOf("") }
  var victory by remember { mutableStateOf(true) }
+ var survived by remember { mutableStateOf(true) }
+ var revision by remember { mutableIntStateOf(0) }
+ val records=remember(revision) { prefs.getString("records","").orEmpty().split(";").filter{it.isNotBlank()}.mapNotNull { row -> val p=row.split(","); if(p.size!=3) null else runCatching { Triple(p[0].toInt(),p[1]=="1",p[2]=="1") }.getOrNull() } }
+ val count=records.size; val wins=records.count{it.second}; val avg=if(count==0) 0 else records.sumOf{it.first}/count
  Column(Modifier.fillMaxSize()) {
   Text("СТАТИСТИКА ИГРОКА",color=Accent,fontSize=10.sp,fontWeight=FontWeight.Bold)
-  Text("Ручной учёт боёв",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
-  Text("Бои: " + battles + "    Победы: " + wins + "    Винрейт: " + (if(battles==0) 0 else wins*100/battles) + "%",color=MainText)
-  Text("Средний урон: " + (if(battles==0) 0 else totalDamage/battles),color=MainText)
-  OutlinedTextField(value=damage,onValueChange={damage=it.filter { ch -> ch.isDigit() }.take(5)},label={Text("Урон за бой")},keyboardOptions=KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number),singleLine=true)
-  Row { FilterChip(selected=victory,onClick={victory=true},label={Text("Победа")}); FilterChip(selected=!victory,onClick={victory=false},label={Text("Поражение")}) }
-  Button(onClick={ val d=damage.toIntOrNull(); if(d!=null){battles++;if(victory)wins++;totalDamage+=d;damage=""} },enabled=damage.toIntOrNull()!=null) { Text("Добавить бой") }
-  Text("Данные хранятся в памяти экрана до закрытия приложения. Автоматического импорта аккаунта пока нет.",color=Secondary,fontSize=10.sp)
+  Text("Результаты боёв",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
+  Text("Бои: " + count + " · Победы: " + wins + " · Винрейт: " + (if(count==0) 0 else wins*100/count) + "%",color=MainText)
+  Text("Средний урон: " + avg + " · Выживаемость: " + (if(count==0) 0 else records.count{it.third}*100/count) + "%",color=MainText)
+  Spacer(Modifier.height(12.dp)); Text("ДОБАВИТЬ БОЙ",color=Accent,fontWeight=FontWeight.Bold,fontSize=11.sp)
+  OutlinedTextField(value=damage,onValueChange={damage=it.filter{ch->ch.isDigit()}.take(5)},modifier=Modifier.fillMaxWidth(),label={Text("Нанесённый урон")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
+  Row { FilterChip(selected=victory,onClick={victory=true},label={Text("Победа")}); FilterChip(selected=!victory,onClick={victory=false},label={Text("Поражение")}); FilterChip(selected=survived,onClick={survived=!survived},label={Text(if(survived) "Выжил" else "Уничтожен")}) }
+  Button(onClick={val d=damage.toIntOrNull(); if(d!=null){val old=prefs.getString("records","").orEmpty();val row=d.toString()+","+(if(victory)"1" else "0")+","+(if(survived)"1" else "0");prefs.edit().putString("records",if(old.isBlank()) row else old+";"+row).apply();revision++;damage=""}},enabled=damage.toIntOrNull()!=null,modifier=Modifier.fillMaxWidth()){Text("Сохранить бой")}
+  Row(verticalAlignment=Alignment.CenterVertically){Text("Последние бои",color=MainText,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={prefs.edit().remove("records").apply();revision++},enabled=count>0){Text("Сбросить")}}
+  LazyColumn(Modifier.weight(1f)){items(records.takeLast(30).reversed()){b->Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){Text(if(b.second)"ПОБЕДА" else "ПОРАЖЕНИЕ",color=if(b.second)Accent else Color(0xFFFF8A80),modifier=Modifier.weight(1f),fontSize=11.sp);Text("Урон: "+b.first+" · "+(if(b.third)"выжил" else "уничтожен"),color=Secondary,fontSize=11.sp)};HorizontalDivider(color=Panel)}}
  }
 }
 @Composable private fun TanksScreen() {
