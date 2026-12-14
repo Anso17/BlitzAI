@@ -368,11 +368,14 @@ private data class BattleRecord(val damage: Int, val victory: Boolean, val survi
         else -> "Используй здания и рельеф для смены позиции. Не отделяйся от союзников на фланге."
     }
     val priority = when {
-        hp <= 20f -> "Критический запас прочности: прекрати размен HP. Уйди за надёжное укрытие, сохрани танк для поздней стадии и стреляй только без ответного урона."
+        hp <= 20f && phase == "Конец" -> "Финальная стадия и критически мало HP: не отдавай танк бесплатно. Сохрани укрытие, дождись ошибки противника и выходи только под гарантированный выстрел или помощь союзников."
+        hp <= 20f -> "Критический запас прочности: прекрати размен HP. Уйди за надёжное укрытие и сохрани танк для поздней стадии."
         enemyAdvantage && !alliesNearby -> "Противник численно сильнее, а поддержки рядом нет: не принимай бой в одиночку. Отступи к союзникам и сократи число направлений, с которых по тебе могут стрелять."
-        flankLost -> "Фланг проигрывается: заранее отходи на следующую линию обороны. Не пытайся удержать позицию ценой гарантированного окружения."
+        flankLost && phase != "Конец" -> "Фланг проигрывается: заранее отходи на следующую линию обороны. Не пытайся удержать позицию ценой гарантированного окружения."
+        phase == "Конец" && hp <= 45f -> "Конец боя: сохрани прочность для решающего размена. Проверь оставшиеся стволы и HP противника, не начинай дуэль без преимущества."
         hp <= 45f -> "Прочности мало: играй от перезарядки противника и укрытий. Не принимай размен один к одному, если он не даёт решающего преимущества."
         !alliesNearby -> "Ты оторвался от команды: проверь мини-карту и сблизься с союзниками. Изолированная позиция опасна даже при преимуществе по HP."
+        phase == "Начало" -> "Начало боя: не торопись терять HP ради раннего урона. Займи полезную позицию, оцени раскатку и сохрани путь отхода."
         else -> "Сохраняй поддержку союзников, проверяй мини-карту после каждого выстрела и меняй позицию, если направление перестало приносить пользу."
     }
     val roleHint = when (role) {
@@ -466,7 +469,7 @@ if (map == "Виноградники") {
                     else -> null
                 }
             }.getOrNull()
-        }
+        }.takeLast(50)
     }
     val count = records.size
     val wins = records.count { it.victory }
@@ -507,7 +510,8 @@ if (map == "Виноградники") {
                     if(d!=null && k!=null) {
                         val row=listOf(d.toString(),if(victory)"1" else "0",if(survived)"1" else "0",k.toString(),tank.replace(","," ")).joinToString(",")
                         val old=prefs.getString("records","").orEmpty()
-                        prefs.edit().putString("records",if(old.isBlank()) row else "$old;$row").apply()
+                        val updated=(old.split(";").filter { it.isNotBlank() } + row).takeLast(50).joinToString(";")
+                        prefs.edit().putString("records",updated).apply()
                         revision++; damage=""; kills="0"
                     }
                 },enabled=damage.toIntOrNull()!=null && kills.toIntOrNull()!=null,modifier=Modifier.fillMaxWidth()) { Text("Сохранить бой") }
@@ -537,6 +541,7 @@ if (map == "Виноградники") {
  val catalog = remember(context) { runCatching { ClientTankCatalog.load(context) }.getOrDefault(emptyList()) }
  var query by remember { mutableStateOf("") }
  var tier by remember { mutableIntStateOf(0) }
+ val tiers = remember(catalog) { listOf(0) + catalog.map { it.tier }.filter { it > 0 }.distinct().sorted() }
  val filtered = remember(catalog, query, tier) {
   catalog.filter { tank ->
    (tier == 0 || tank.tier == tier) &&
@@ -549,7 +554,7 @@ if (map == "Виноградники") {
   Text("Клиент ${ClientTankCatalog.CLIENT_VERSION} · записей: ${catalog.size}",color=Secondary,fontSize=10.sp)
   OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth(),placeholder={Text("Поиск по названию или нации")},singleLine=true)
   Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-   listOf(0,5,6,7,8,9,10).forEach { t -> FilterChip(selected=tier==t,onClick={tier=t},label={Text(if(t==0)"Все" else "Ур. $t",fontSize=9.sp)}) }
+   tiers.forEach { t -> FilterChip(selected=tier==t,onClick={tier=t},label={Text(if(t==0)"Все" else "Ур. $t",fontSize=9.sp)}) }
   }
   if (catalog.isEmpty()) {
    Text("Каталог ещё не встроен в эту сборку. Проверь обновление приложения.",color=Color(0xFFFFC56B),fontSize=12.sp)
