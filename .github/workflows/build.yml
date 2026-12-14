@@ -1,6 +1,9 @@
 name: Build Blitz AI APK
 
 on:
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
   push:
     branches:
