@@ -22,13 +22,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "git+https://github.com/OpenKorabli/lgc-download.git"
-      - name: Extract selected vehicle resources from Lesta CDN
+      - name: Extract vehicle definitions and tank parameters
         shell: bash
         run: |
           set -o pipefail
           mkdir -p extracted
           python - <<'PY' | tee extraction-report.txt
           import io, os, urllib.request
+          from concurrent.futures import ThreadPoolExecutor, as_completed
           from lgc_download.api import resolve_game, get_manifest, USER_AGENT
           from lgc_download.remote7z import parse_archive_index, decompress_entry
 
@@ -77,35 +78,37 @@ jobs:
           entries=[e for e in parse_archive_index(remote) if not e["is_dir"]]
           def wanted(p):
               q=p.lower()
-              if q.startswith("data/xml/item_defs/vehicles/"):
-                  return q.endswith(".xml.dvpl")
-              if q.startswith("data/3d/tanks/parameters/"):
-                  return q.endswith(".yaml.dvpl")
-              if q.startswith("data/3d/tanks/collisionmeshes/"):
-                  return q.endswith(".sc2.dvpl") or q.endswith(".scg.dvpl")
-              return False
+              return ((q.startswith("data/xml/item_defs/vehicles/") and q.endswith(".xml.dvpl"))
+                  or (q.startswith("data/3d/tanks/parameters/") and q.endswith(".yaml.dvpl")))
           selected=[e for e in entries if wanted(e["filename"])]
           print(f"Version: {manifest['latestVersion']}")
           print(f"Archive files indexed: {len(entries)}")
-          print(f"Selected resources: {len(selected)}")
-          total=sum(e["compressed_size"] for e in selected)
-          print(f"Compressed bytes to fetch: {total}")
-          extracted=0
-          for i,e in enumerate(selected,1):
+          print(f"Selected XML/YAML resources: {len(selected)}")
+          print(f"Compressed bytes to fetch: {sum(e['compressed_size'] for e in selected)}")
+
+          def extract_one(e):
               raw=remote.fetch_range(e["offset"],e["compressed_size"])
               data=decompress_entry(raw,e["filters"],e["uncompressed_size"])
               dest=os.path.join("extracted",e["filename"])
               os.makedirs(os.path.dirname(dest),exist_ok=True)
               with open(dest,"wb") as f: f.write(data)
-              extracted+=1
-              if i%100==0: print(f"Extracted {i}/{len(selected)}")
-          print(f"Extraction complete: {extracted} files")
+              return e["filename"],len(data)
+
+          completed=0
+          with ThreadPoolExecutor(max_workers=8) as pool:
+              futures=[pool.submit(extract_one,e) for e in selected]
+              for future in as_completed(futures):
+                  name,size=future.result()
+                  completed+=1
+                  if completed%25==0 or completed==len(selected):
+                      print(f"Extracted {completed}/{len(selected)}; last={name}; bytes={size}",flush=True)
+          print(f"Extraction complete: {completed} files")
           print(f"HTTP range requests: {remote._requests}")
           PY
       - name: Upload extracted client resources
         uses: actions/upload-artifact@v4
         with:
-          name: lesta-tanks-blitz-vehicle-resources
+          name: lesta-tanks-blitz-vehicle-definitions
           path: |
             extracted/
             extraction-report.txt
