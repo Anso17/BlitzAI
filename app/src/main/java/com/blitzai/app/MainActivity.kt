@@ -196,7 +196,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(lines = it.lines + userLine + answerLine, busy = true, error = null) }
         scope.launch {
             try {
-                conversation!!.sendMessageStream(prompt).collect { chunk ->
+                conversation!!.sendMessageAsync(prompt).collect { chunk ->
                     val piece = chunk.toString()
                     if (piece.isNotEmpty()) {
                         _state.update { current ->
