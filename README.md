@@ -1,25 +1,27 @@
 # Blitz AI
 
-Android companion app prototype for World of Tanks Blitz.
+Android companion app for World of Tanks Blitz. The project is built as a native Android application with Kotlin and Jetpack Compose.
 
-## Current prototype (0.1.0)
+## Current build
 
-- Jetpack Compose dark interface
-- Five navigation sections: Home, AI Coach, Tactics, Statistics, Tanks
-- Placeholder screens clearly identify modules not yet connected
+- Version: 0.3.0
+- Five sections: Home, AI Coach, Tactics, Statistics, Tanks
+- On-device AI integration: Gemma 4 E2B-it through Google's LiteRT-LM
+- Model is downloaded to the app's private storage on first opening the AI Coach
+- Existing model files are SHA-256 verified before reuse; new downloads are verified before installation
 
-## Build
+## Requirements
 
-Requirements:
 - JDK 17
 - Android SDK 36
-- Gradle 8.13
 - Android Gradle Plugin 8.13.2
+- Gradle 8.13
+- Kotlin 2.4.21
 
-Build a debug APK:
+## Build a debug APK
 
 ```bash
-gradle :app:assembleDebug
+gradle --no-daemon :app:assembleDebug
 ```
 
 Output:
@@ -30,12 +32,12 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ## GitHub Actions
 
-Push this repository to GitHub. The workflow at `.github/workflows/build.yml`
-builds a debug APK and uploads it as an Actions artifact.
+Open the Actions tab and run **Build Blitz AI APK** manually. Select the branch you want to build. The workflow uploads the APK as an artifact named `BlitzAI-debug-apk`. The build step retries transient dependency-download failures.
 
-## Important
+## Model download
 
-This is an initial UI prototype. It does not yet connect to Wargaming services,
-parse replays, capture the screen, or provide AI-generated tactical advice.
-Those modules require separate implementation, testing, and (for cloud AI)
-backend credentials. Never commit API keys or passwords to this repository.
+The app downloads the official `gemma-4-E2B-it.litertlm` file from the LiteRT Community Hugging Face repository. The model is approximately 2.59 GB; allow enough free storage for the download and model runtime. The first download requires internet. Chat inference is intended to run locally after the model is downloaded.
+
+## Current limitations
+
+Tactics, Statistics, and Tanks are still prototype screens. The app does not connect to Wargaming accounts, read battle replays, or capture the game screen. It does not modify or control the game client. Model performance and device compatibility still need to be tested on the target phone.

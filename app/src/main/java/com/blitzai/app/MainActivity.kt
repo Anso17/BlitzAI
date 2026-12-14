@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -32,7 +33,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +43,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 private val Bg = Color(0xFF0B100E)
@@ -53,6 +54,7 @@ private val MainText = Color(0xFFF0F4EF)
 private const val MODEL_NAME = "gemma-4-E2B-it.litertlm"
 private const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
 private const val MIN_MODEL_BYTES = 2_400_000_000L
+private const val MODEL_SHA256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,7 +96,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             mutex.withLock {
                 val model = File(getApplication<Application>().filesDir, MODEL_NAME)
                 try {
-                    if (!model.exists() || model.length() < MIN_MODEL_BYTES) {
+                    if (!isValidModelFile(model)) {
+                        if (model.exists() && !model.delete()) {
+                            error("Не удалось удалить повреждённый файл модели")
+                        }
                         downloadModel(model)
                     }
                     _state.update { it.copy(status = "Загружаем Gemma в память…", downloading = false, progress = 100) }
@@ -102,19 +107,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         modelPath = model.absolutePath,
                         cacheDir = getApplication<Application>().cacheDir.absolutePath
                     ))
-                    try {
-                        created.initialize()
-                        engine = created
-                    } catch (e: Exception) {
-                        // Do not close an engine whose initialize() failed.
-                        throw e
-                    }
-                    conversation = checkNotNull(engine).createConversation(
+                    created.initialize()
+                    engine = created
+                    conversation = created.createConversation(
                         ConversationConfig(systemInstruction = Contents.of(
-                            "Ты Blitz AI — русскоязычный тренер по World of Tanks Blitz. " +
-                            "Давай практичные, конкретные советы по позиционированию, броне, " +
-                            "пробитию, мини-карте и принятию решений. Не выдумывай характеристики " +
-                            "танков, если не уверен; отмечай неопределённость."
+                            "Ты — Blitz AI, русскоязычный тренер по World of Tanks Blitz. Отвечай естественно, короткими абзацами, без случайных цифр, звёздочек и псевдотаблиц. Не выдумывай характеристики, урон, пробитие, перезарядку, позиции и механику. Если не уверен — прямо скажи об этом и попроси уточнить танк, карту или ситуацию. Давай практические советы с учётом класса танка, укрытий, мини-карты и поддержки союзников."
                         ))
                     )
                     _state.update { it.copy(status = "Gemma 4 E2B-it готова · офлайн", ready = true, error = null) }
@@ -125,14 +122,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun isValidModelFile(file: File): Boolean {
+        if (!file.isFile || file.length() < MIN_MODEL_BYTES) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+        return actualHash.equals(MODEL_SHA256, ignoreCase = true)
+    }
+
     private fun downloadModel(destination: File) {
-        _state.update { it.copy(status = "Скачиваем Gemma 4 · около 2,6 ГБ", downloading = true, progress = 0) }
+        _state.update { it.copy(status = "Скачиваем Gemma 4 · около 2,59 ГБ", downloading = true, progress = 0) }
         val temp = File(destination.parentFile, "$MODEL_NAME.part")
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 30_000
-                readTimeout = 60_000
+                readTimeout = 120_000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "BlitzAI-Android")
                 connect()
@@ -140,13 +152,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val code = connection.responseCode
             if (code !in 200..299) error("Сервер модели ответил HTTP $code")
             val total = connection.contentLengthLong
+            val digest = MessageDigest.getInstance("SHA-256")
+            var downloaded = 0L
             connection.inputStream.use { input ->
                 temp.outputStream().buffered().use { output ->
                     val buffer = ByteArray(1024 * 1024)
-                    var count: Int
-                    var downloaded = 0L
-                    while (input.read(buffer).also { count = it } != -1) {
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
                         output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
                         downloaded += count
                         if (total > 0) {
                             val percent = ((downloaded * 100) / total).toInt().coerceIn(0, 99)
@@ -155,12 +170,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            if (temp.length() < MIN_MODEL_BYTES) error("Файл модели неполный: ${temp.length()} байт. Проверь интернет и свободное место.")
-            if (destination.exists()) destination.delete()
+            if (downloaded < MIN_MODEL_BYTES) error("Файл модели неполный: $downloaded байт. Проверь интернет и свободное место.")
+            val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actualHash.equals(MODEL_SHA256, ignoreCase = true)) {
+                error("Контрольная сумма модели не совпала. Файл удалён, попробуй скачать заново.")
+            }
+            if (destination.exists() && !destination.delete()) error("Не удалось заменить старый файл модели")
             if (!temp.renameTo(destination)) error("Не удалось сохранить файл модели")
+            _state.update { it.copy(progress = 100) }
+        } catch (e: Exception) {
+            if (temp.exists()) temp.delete()
+            throw e
         } finally {
             connection?.disconnect()
-            if (temp.exists() && temp.length() < MIN_MODEL_BYTES) temp.delete()
         }
     }
 
@@ -172,18 +194,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(lines = it.lines + userLine + answerLine, busy = true, error = null) }
         scope.launch {
             try {
-                val flow = checkNotNull(conversation).sendMessageAsync(prompt)
-                flow.collect { chunk ->
+                conversation!!.sendMessageAsync(prompt).collect { chunk ->
                     val piece = chunk.toString()
-                    _state.update { current ->
-                        val updated = current.lines.toMutableList()
-                        val last = updated.lastOrNull()
-                        if (last != null && !last.fromUser) updated[updated.lastIndex] = last.copy(text = last.text + piece)
-                        current.copy(lines = updated)
+                    if (piece.isNotEmpty()) {
+                        _state.update { current ->
+                            val updated = current.lines.toMutableList()
+                            val last = updated.lastOrNull()
+                            if (last != null && !last.fromUser) updated[updated.lastIndex] = last.copy(text = last.text + piece)
+                            current.copy(lines = updated)
+                        }
                     }
                 }
             } catch (e: Exception) {
-                _state.update { it.copy(error = e.message ?: "Ошибка генерации") }
+                val message = e.message ?: "Ошибка генерации"
+                _state.update { current ->
+                    val updated = current.lines.toMutableList()
+                    val last = updated.lastOrNull()
+                    if (last != null && !last.fromUser) {
+                        updated[updated.lastIndex] = last.copy(text = "Не удалось получить ответ: $message")
+                    }
+                    current.copy(lines = updated, error = message)
+                }
             } finally {
                 _state.update { it.copy(busy = false) }
             }
@@ -212,15 +243,15 @@ fun BlitzAiApp() {
                     Text("BLITZ", color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Text(" AI", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.weight(1f))
-                    Text("v0.2.0 · LOCAL AI", color = Secondary, fontSize = 9.sp)
+                    Text("v0.4.0 · LOCAL AI", color = Secondary, fontSize = 9.sp)
                 }
                 Spacer(Modifier.height(14.dp))
                 when (selected) {
                     Section.HOME -> HomeScreen(onCoach = { selected = Section.COACH })
                     Section.COACH -> CoachScreen()
-                    Section.TACTICS -> SimpleScreen("Тактический центр", "Следующим этапом добавим карты, позиции и сценарии боя.")
-                    Section.STATS -> SimpleScreen("Статистика игрока", "Следующим этапом добавим ручной ввод и импорт результатов боёв.")
-                    Section.TANKS -> SimpleScreen("База танков", "Следующим этапом добавим характеристики машин, броню и орудия.")
+                    Section.TACTICS -> TacticsScreen()
+                    Section.STATS -> StatsScreen()
+                    Section.TANKS -> TanksScreen()
                 }
             }
             NavigationBar(containerColor = Panel) {
@@ -308,4 +339,63 @@ private fun SimpleScreen(title: String, description: String) {
     Text(title, color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(12.dp))
     Text(description, color = Secondary, fontSize = 14.sp)
+}
+
+
+@Composable private fun TacticsScreen() {
+ var map by remember { mutableStateOf("Малиновка") }
+ var role by remember { mutableStateOf("Тяжёлый") }
+ val maps = listOf("Малиновка","Энск","Рудники","Песчаная река","Миддлбург")
+ val advice = when(map + role) {
+ "МалиновкаТяжёлый" -> "Не пересекай открытое поле один. Играй с группой от укрытий и рельефа."
+ "МалиновкаСредний" -> "Борись за холм вместе с союзниками, сохраняй путь отхода и контролируй мини-карту."
+ "МалиновкаЛёгкий" -> "Собирай раннюю информацию с безопасного маршрута, не стой на гребне под огнём."
+ "ЭнскТяжёлый" -> "Танкуй за углами, выезжай на выстрел и откатывайся. Не открывайся нескольким стволам."
+ "ЭнскСредний" -> "Поддерживай тяжёлых и наказывай борта, не заезжай первым в узкий коридор."
+ "РудникиСредний" -> "Борись за центральную высоту, но не оставайся без поддержки союзников."
+ else -> "Используй рельеф и укрытия, действуй рядом с союзниками. Меняй позицию, если направление проиграно."
+ }
+ Column(Modifier.fillMaxSize()) {
+  Text("ТАКТИЧЕСКИЙ ЦЕНТР", color=Accent, fontSize=10.sp, fontWeight=FontWeight.Bold)
+  Text("Карта и класс танка", color=MainText, fontSize=22.sp, fontWeight=FontWeight.Bold)
+  Text("КАРТА", color=Secondary, fontSize=10.sp)
+  maps.forEach { m -> FilterChip(selected=map==m,onClick={map=m},label={Text(m)}) }
+  Spacer(Modifier.height(8.dp)); Text("КЛАСС", color=Secondary, fontSize=10.sp)
+  Row { listOf("Лёгкий","Средний","Тяжёлый","ПТ-САУ").forEach { t -> FilterChip(selected=role==t,onClick={role=t},label={Text(t,fontSize=10.sp)}) } }
+  Card(colors=CardDefaults.cardColors(containerColor=Panel)) { Text(advice,Modifier.padding(14.dp),color=MainText) }
+  Text("Базовые рекомендации. Учитывай сторону появления, составы команд и ход боя.",color=Secondary,fontSize=10.sp)
+ }
+}
+@Composable private fun StatsScreen() {
+ val context=LocalContext.current
+ val prefs=remember { context.getSharedPreferences("blitz_stats",0) }
+ var damage by remember { mutableStateOf("") }
+ var victory by remember { mutableStateOf(true) }
+ var survived by remember { mutableStateOf(true) }
+ var revision by remember { mutableIntStateOf(0) }
+ val records=remember(revision) { prefs.getString("records","").orEmpty().split(";").filter{it.isNotBlank()}.mapNotNull { row -> val p=row.split(","); if(p.size!=3) null else runCatching { Triple(p[0].toInt(),p[1]=="1",p[2]=="1") }.getOrNull() } }
+ val count=records.size; val wins=records.count{it.second}; val avg=if(count==0) 0 else records.sumOf{it.first}/count
+ Column(Modifier.fillMaxSize()) {
+  Text("СТАТИСТИКА ИГРОКА",color=Accent,fontSize=10.sp,fontWeight=FontWeight.Bold)
+  Text("Результаты боёв",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
+  Text("Бои: " + count + " · Победы: " + wins + " · Винрейт: " + (if(count==0) 0 else wins*100/count) + "%",color=MainText)
+  Text("Средний урон: " + avg + " · Выживаемость: " + (if(count==0) 0 else records.count{it.third}*100/count) + "%",color=MainText)
+  Spacer(Modifier.height(12.dp)); Text("ДОБАВИТЬ БОЙ",color=Accent,fontWeight=FontWeight.Bold,fontSize=11.sp)
+  OutlinedTextField(value=damage,onValueChange={damage=it.filter{ch->ch.isDigit()}.take(5)},modifier=Modifier.fillMaxWidth(),label={Text("Нанесённый урон")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
+  Row { FilterChip(selected=victory,onClick={victory=true},label={Text("Победа")}); FilterChip(selected=!victory,onClick={victory=false},label={Text("Поражение")}); FilterChip(selected=survived,onClick={survived=!survived},label={Text(if(survived) "Выжил" else "Уничтожен")}) }
+  Button(onClick={val d=damage.toIntOrNull(); if(d!=null){val old=prefs.getString("records","").orEmpty();val row=d.toString()+","+(if(victory)"1" else "0")+","+(if(survived)"1" else "0");prefs.edit().putString("records",if(old.isBlank()) row else old+";"+row).apply();revision++;damage=""}},enabled=damage.toIntOrNull()!=null,modifier=Modifier.fillMaxWidth()){Text("Сохранить бой")}
+  Row(verticalAlignment=Alignment.CenterVertically){Text("Последние бои",color=MainText,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={prefs.edit().remove("records").apply();revision++},enabled=count>0){Text("Сбросить")}}
+  LazyColumn(Modifier.weight(1f)){items(records.takeLast(30).reversed()){b->Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){Text(if(b.second)"ПОБЕДА" else "ПОРАЖЕНИЕ",color=if(b.second)Accent else Color(0xFFFF8A80),modifier=Modifier.weight(1f),fontSize=11.sp);Text("Урон: "+b.first+" · "+(if(b.third)"выжил" else "уничтожен"),color=Secondary,fontSize=11.sp)};HorizontalDivider(color=Panel)}}
+ }
+}
+@Composable private fun TanksScreen() {
+ val names = listOf("ИС-7 · СССР · тяжёлый","Объект 268 · СССР · ПТ-САУ","Т-62А · СССР · средний","E 100 · Германия · тяжёлый","Maus · Германия · тяжёлый","Leopard 1 · Германия · средний","T110E5 · США · тяжёлый","Sheridan · США · лёгкий","AMX 50 B · Франция · тяжёлый","Bat.-Châtillon 25 t · Франция · средний","STB-1 · Япония · средний","Progetto 65 · Италия · средний","Kranvagn · Швеция · тяжёлый","Strv 103B · Швеция · ПТ-САУ","WZ-111 5A · Китай · тяжёлый","121 · Китай · средний","Объект 140 · СССР · средний","Grille 15 · Германия · ПТ-САУ","FV4005 · Великобритания · ПТ-САУ","M48 Patton · США · средний")
+ var query by remember { mutableStateOf("") }
+ Column(Modifier.fillMaxSize()) {
+  Text("СПРАВОЧНИК ТЕХНИКИ",color=Accent,fontSize=10.sp,fontWeight=FontWeight.Bold)
+  Text("Танки X уровня",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
+  OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth(),placeholder={Text("Поиск по названию или нации")},singleLine=true)
+  LazyColumn { items(names.filter { it.contains(query,true) }) { name -> Card(Modifier.fillMaxWidth().padding(vertical=3.dp),colors=CardDefaults.cardColors(containerColor=Panel)) { Text(name,Modifier.padding(12.dp),color=MainText) } } }
+  Text("Это стартовый список техники. Точные ТТХ добавим отдельным проверенным справочником: характеристики меняются с обновлениями.",color=Secondary,fontSize=10.sp)
+ }
 }
