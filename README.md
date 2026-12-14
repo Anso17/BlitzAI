@@ -1,11 +1,11 @@
 # Blitz AI
 
-Android companion app for World of Tanks Blitz. The project is built as a native Android application with Kotlin and Jetpack Compose.
+Android companion app for Tanks Blitz (Lesta Games). The project is built as a native Android application with Kotlin and Jetpack Compose.
 
 ## Current build
 
 - Version: 0.3.0
-- Five sections: Home, AI Coach, Tactics, Statistics, Tanks
+- Six sections: Home, AI Coach, Tactics, Statistics, Tanks, Armor Inspector
 - On-device AI integration: Gemma 4 E2B-it through Google's LiteRT-LM
 - Model is downloaded to the app's private storage on first opening the AI Coach
 - Existing model files are SHA-256 verified before reuse; new downloads are verified before installation
@@ -37,6 +37,14 @@ Open the Actions tab and run **Build Blitz AI APK** manually. Select the branch 
 ## Model download
 
 The app downloads the official `gemma-4-E2B-it.litertlm` file from the LiteRT Community Hugging Face repository. The model is approximately 2.59 GB; allow enough free storage for the download and model runtime. The first download requires internet. Chat inference is intended to run locally after the model is downloaded.
+
+## Armor Inspector status (experimental branch)
+
+- Interactive OpenGL ES 2.0 3D schematic with finger orbit and selectable hull/turret armor faces.
+- The 3D object is a generic schematic, not an extracted model of any named tank. It must not be used as tank-specific geometry.
+- Penetration core implements documented Lesta rules for AP/APCR/HEAT/HE: ±5% penetration spread, normalization, two/three-caliber rules, 70° ricochet threshold, screen layers and HEAT air-gap loss.
+- The engine is an engineering estimate, not a full server simulation. Exact ray paths, per-plate tank geometry, shell distance falloff and HE splash damage are not yet modeled.
+- Tank catalog remains a small seed list; no full 723-tank data import has been verified.
 
 ## Current limitations
 
