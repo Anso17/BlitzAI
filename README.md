@@ -8,7 +8,7 @@ Android companion app for World of Tanks Blitz. The project is built as a native
 - Five sections: Home, AI Coach, Tactics, Statistics, Tanks
 - On-device AI integration: Gemma 4 E2B-it through Google's LiteRT-LM
 - Model is downloaded to the app's private storage on first opening the AI Coach
-- The model download is checked against its SHA-256 checksum before loading
+- Existing model files are SHA-256 verified before reuse; new downloads are verified before installation
 
 ## Requirements
 
@@ -32,7 +32,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ## GitHub Actions
 
-Open the Actions tab and run **Build Blitz AI APK** manually. Select the branch you want to build. The workflow uploads the APK as an artifact named `BlitzAI-debug-apk`.
+Open the Actions tab and run **Build Blitz AI APK** manually. Select the branch you want to build. The workflow uploads the APK as an artifact named `BlitzAI-debug-apk`. The build step retries transient dependency-download failures.
 
 ## Model download
 
