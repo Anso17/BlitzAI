@@ -73,7 +73,7 @@ object BlitzArmorEngine {
         } else baseNormalization
 
         val adjustedAngle = max(0.0, plate.impactAngleDeg - normalization)
-        val guaranteedNoRicochet = isKinetic && caliberRatio >= 3.0
+        val guaranteedNoRicochet = isKinetic && caliberRatio > 3.0
         val ricochet = isKinetic && adjustedAngle >= RICOCHET_LIMIT_DEG && !guaranteedNoRicochet
 
         val effectiveMain = if (adjustedAngle >= 89.9) {
