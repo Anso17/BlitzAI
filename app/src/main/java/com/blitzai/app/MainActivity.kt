@@ -432,6 +432,12 @@ private data class BattleRecord(val damage: Int, val victory: Boolean, val survi
                         Divider(color=Secondary.copy(alpha=0.25f))
                         Text("ОСОБЕННОСТИ КАРТЫ", color=Accent, fontWeight=FontWeight.Bold, fontSize=11.sp)
                         Text(mapHint, color=MainText, fontSize=12.sp)
+if (map == "Балтийский щит") {
+    Button(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=lIMqm1LJIYU"))) }) { Text("Видеоразбор MAD MAKS") }
+}
+if (map == "Виноградники") {
+    Button(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=TUEDO4P7Uro"))) }) { Text("Видеоразбор MAD MAKS") }
+}
                         Text("Стадия боя: $phase. Это набор тактических правил, а не анализ текущего матча или серверных данных.", color=Secondary, fontSize=10.sp)
                     }
                 }
