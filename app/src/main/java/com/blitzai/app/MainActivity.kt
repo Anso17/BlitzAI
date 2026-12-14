@@ -349,6 +349,7 @@ private fun SimpleScreen(title: String, description: String) {
 private data class BattleRecord(val damage: Int, val victory: Boolean, val survived: Boolean, val kills: Int, val tank: String)
 
 @Composable private fun TacticsScreen() {
+    val context = LocalContext.current
     var map by remember { mutableStateOf("Малиновка") }
     var role by remember { mutableStateOf("Тяжёлый") }
     var phase by remember { mutableStateOf("Начало") }
@@ -356,12 +357,14 @@ private data class BattleRecord(val damage: Int, val victory: Boolean, val survi
     var enemyAdvantage by remember { mutableStateOf(false) }
     var alliesNearby by remember { mutableStateOf(true) }
     var flankLost by remember { mutableStateOf(false) }
-    val maps = listOf("Малиновка", "Энск", "Рудники", "Песчаная река", "Миддлбург")
+    val maps = listOf("Малиновка", "Энск", "Рудники", "Песчаная река", "Миддлбург", "Балтийский щит", "Виноградники")
     val mapHint = when (map) {
         "Малиновка" -> "Открытая карта: не пересекай простреливаемые поля без укрытия. Контролируй рельеф и кусты."
         "Энск" -> "Городская карта: используй углы зданий, не выезжай под несколько стволов и следи за обходом."
         "Рудники" -> "Важны высота и контроль центра. Не отдавай позицию без размена или поддержки."
         "Песчаная река" -> "Много открытых прострелов и рельефа. Не задерживайся на гребне после выстрела."
+        "Балтийский щит" -> "Видеоразбор MAD MAKS рассматривает раскатки для обоих респаунов и разных классов техники."
+        "Виноградники" -> "Видеоразбор MAD MAKS рассматривает позиции для обоих респаунов и разных классов техники."
         else -> "Используй здания и рельеф для смены позиции. Не отделяйся от союзников на фланге."
     }
     val priority = when {
