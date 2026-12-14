@@ -32,7 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,9 +40,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 private val Bg = Color(0xFF0B100E)
@@ -96,7 +95,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             mutex.withLock {
                 val model = File(getApplication<Application>().filesDir, MODEL_NAME)
                 try {
-                    if (!model.exists() || model.length() < MIN_MODEL_BYTES) {
+                    if (!isValidModelFile(model)) {
+                        if (model.exists() && !model.delete()) {
+                            error("Не удалось удалить повреждённый файл модели")
+                        }
                         downloadModel(model)
                     }
                     _state.update { it.copy(status = "Загружаем Gemma в память…", downloading = false, progress = 100) }
@@ -104,14 +106,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         modelPath = model.absolutePath,
                         cacheDir = getApplication<Application>().cacheDir.absolutePath
                     ))
-                    try {
-                        created.initialize()
-                        engine = created
-                    } catch (e: Exception) {
-                        // Do not close an engine whose initialize() failed.
-                        throw e
-                    }
-                    conversation = checkNotNull(engine).createConversation(
+                    created.initialize()
+                    engine = created
+                    conversation = created.createConversation(
                         ConversationConfig(systemInstruction = Contents.of(
                             "Ты Blitz AI — русскоязычный тренер по World of Tanks Blitz. " +
                             "Давай практичные, конкретные советы по позиционированию, броне, " +
@@ -125,6 +122,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    private fun isValidModelFile(file: File): Boolean {
+        if (!file.isFile || file.length() < MIN_MODEL_BYTES) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+        return actualHash.equals(MODEL_SHA256, ignoreCase = true)
     }
 
     private fun downloadModel(destination: File) {
@@ -184,18 +196,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(lines = it.lines + userLine + answerLine, busy = true, error = null) }
         scope.launch {
             try {
-                val flow = checkNotNull(conversation).sendMessageAsync(prompt)
-                flow.collect { chunk ->
+                conversation!!.sendMessageStream(prompt).collect { chunk ->
                     val piece = chunk.toString()
-                    _state.update { current ->
-                        val updated = current.lines.toMutableList()
-                        val last = updated.lastOrNull()
-                        if (last != null && !last.fromUser) updated[updated.lastIndex] = last.copy(text = last.text + piece)
-                        current.copy(lines = updated)
+                    if (piece.isNotEmpty()) {
+                        _state.update { current ->
+                            val updated = current.lines.toMutableList()
+                            val last = updated.lastOrNull()
+                            if (last != null && !last.fromUser) updated[updated.lastIndex] = last.copy(text = last.text + piece)
+                            current.copy(lines = updated)
+                        }
                     }
                 }
             } catch (e: Exception) {
-                _state.update { it.copy(error = e.message ?: "Ошибка генерации") }
+                val message = e.message ?: "Ошибка генерации"
+                _state.update { current ->
+                    val updated = current.lines.toMutableList()
+                    val last = updated.lastOrNull()
+                    if (last != null && !last.fromUser) {
+                        updated[updated.lastIndex] = last.copy(text = "Не удалось получить ответ: $message")
+                    }
+                    current.copy(lines = updated, error = message)
+                }
             } finally {
                 _state.update { it.copy(busy = false) }
             }
@@ -224,7 +245,7 @@ fun BlitzAiApp() {
                     Text("BLITZ", color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Text(" AI", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.weight(1f))
-                    Text("v0.2.0 · LOCAL AI", color = Secondary, fontSize = 9.sp)
+                    Text("v0.3.0 · LOCAL AI", color = Secondary, fontSize = 9.sp)
                 }
                 Spacer(Modifier.height(14.dp))
                 when (selected) {
