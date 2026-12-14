@@ -6,24 +6,28 @@ import kotlin.math.min
 import kotlin.math.PI
 
 /**
- * Armor calculation core for Blitz AI.
- *
- * Data must come from a verified Tanks Blitz 26.12 dataset.
- * Missing armor geometry is intentionally not guessed.
+ * Tanks Blitz penetration rules documented by Lesta Support.
+ * This is a deterministic probability estimate, not the server's full ray/geometry simulation.
  */
 enum class ShellKind { AP, APCR, HEAT, HE }
 
 data class ArmorPlate(
     val name: String,
     val thicknessMm: Double,
-    /** Impact angle from the plate normal, in degrees (0 = perpendicular). */
+    /** Impact angle from the plate normal: 0° = perpendicular. */
     val impactAngleDeg: Double,
-    val spacedArmorMm: Double = 0.0
+    /** Thickness of an external screen/track layer in mm, if present. */
+    val spacedArmorMm: Double = 0.0,
+    /** Air gap from the screen to the main plate, in centimetres. */
+    val screenGapCm: Double = 0.0,
+    /** External modules do not use normalization or ricochet checks. */
+    val isExternalModule: Boolean = false
 ) {
     init {
         require(thicknessMm > 0.0)
         require(impactAngleDeg in 0.0..90.0)
         require(spacedArmorMm >= 0.0)
+        require(screenGapCm >= 0.0)
     }
 }
 
@@ -53,58 +57,54 @@ data class ArmorResult(
 )
 
 object BlitzArmorEngine {
-    private const val VERSION = "26.12"
+    private const val VERSION = "26.12-Lesta-rules"
     private const val RICOCHET_LIMIT_DEG = 70.0
 
     fun calculate(shell: ShellProfile, plate: ArmorPlate): ArmorResult {
         val notes = mutableListOf<String>()
-        val isKinetic = shell.kind == ShellKind.AP || shell.kind == ShellKind.APCR
+        val kinetic = shell.kind == ShellKind.AP || shell.kind == ShellKind.APCR
         val baseNormalization = when (shell.kind) {
             ShellKind.AP -> 5.0
             ShellKind.APCR -> 2.0
             ShellKind.HEAT, ShellKind.HE -> 0.0
         }
 
-        // Two-caliber rule: increased normalization against a sufficiently thin plate.
+        // Lesta defines the two/three-caliber checks against raw plate thickness,
+        // before applying the impact angle.
         val caliberRatio = shell.caliberMm / plate.thicknessMm
-        val normalization = if (isKinetic && caliberRatio >= 2.0) {
-            notes += "Сработало правило двух калибров: нормализация увеличена."
-            baseNormalization * 1.4
-        } else baseNormalization
+        val twoCaliberRule = kinetic && !plate.isExternalModule && caliberRatio > 2.0
+        val threeCaliberRule = kinetic && !plate.isExternalModule && caliberRatio > 3.0
+        val normalization = when {
+            plate.isExternalModule -> 0.0
+            twoCaliberRule -> baseNormalization * 1.4 * shell.caliberMm / (2.0 * plate.thicknessMm)
+            else -> baseNormalization
+        }
+        if (twoCaliberRule) notes += "Правило двух калибров: нормализация увеличена до %.1f°.".format(normalization)
 
         val adjustedAngle = max(0.0, plate.impactAngleDeg - normalization)
-        val guaranteedNoRicochet = isKinetic && caliberRatio > 3.0
-        val ricochet = isKinetic && adjustedAngle >= RICOCHET_LIMIT_DEG && !guaranteedNoRicochet
+        val ricochet = kinetic && !plate.isExternalModule &&
+            adjustedAngle >= RICOCHET_LIMIT_DEG && !threeCaliberRule
+        if (threeCaliberRule) notes += "Правило трёх калибров: рикошет от основной плиты исключён."
+        if (ricochet) notes += "Угол после нормализации достиг 70°: рикошет. После рикошета пробитие уменьшается на 25%."
 
-        val effectiveMain = if (adjustedAngle >= 89.9) {
-            Double.POSITIVE_INFINITY
-        } else plate.thicknessMm / cos(adjustedAngle * PI / 180.0)
-
-        // HEAT loses penetration in spaced armor; AP/APCR can interact with screens
-        // differently. This core reports the screen as a separate layer instead of
-        // pretending every screen is an ordinary solid plate.
-        val effective = when (shell.kind) {
-            ShellKind.HEAT -> effectiveMain + plate.spacedArmorMm
-            ShellKind.HE -> effectiveMain + plate.spacedArmorMm
-            else -> effectiveMain
-        }
+        val mainEffective = effectiveThickness(plate.thicknessMm, adjustedAngle)
+        val screenEffective = if (plate.spacedArmorMm > 0.0) {
+            // The input screen shares the entered impact angle; exact geometry can differ in game.
+            effectiveThickness(plate.spacedArmorMm, plate.impactAngleDeg)
+        } else 0.0
 
         val minPen = shell.nominalPenetrationMm * (1.0 - shell.penetrationSpread)
         val maxPen = shell.nominalPenetrationMm * (1.0 + shell.penetrationSpread)
-        val chance = when {
-            ricochet -> 0
-            effective.isInfinite() || effective > maxPen -> 0
-            effective <= minPen -> 100
-            else -> (((maxPen - effective) / (maxPen - minPen)) * 100.0).toInt().coerceIn(0, 100)
+
+        if (shell.kind == ShellKind.HE) {
+            notes += "Для ОФ-снаряда этот экран показывает только геометрию брони: урон при непробитии и разлёт осколков не моделируются."
+            return ArmorResult("ОФ: требуется отдельная модель урона", mainEffective, minPen,
+                shell.nominalPenetrationMm, maxPen, 0, false, notes)
         }
 
-        if (ricochet) notes += "Вероятен рикошет: угол после нормализации не меньше 70°."
-        if (guaranteedNoRicochet) notes += "Правило трёх калибров: рикошет от этой плиты исключён."
-        if (shell.kind == ShellKind.HEAT && plate.spacedArmorMm > 0.0) {
-            notes += "Для точного расчёта кумулятивного снаряда нужны геометрия экрана и расстояние до основной брони."
-        }
-        if (shell.kind == ShellKind.HE) {
-            notes += "Фугасный урон при непробитии рассчитывается отдельной моделью и здесь не симулируется."
+        val chance = when {
+            ricochet -> 0
+            else -> probability(shell, plate, mainEffective, screenEffective)
         }
 
         val label = when {
@@ -113,14 +113,66 @@ object BlitzArmorEngine {
             chance >= 40 -> "ПОГРАНИЧНОЕ ПРОБИТИЕ"
             else -> "НИЗКАЯ ВЕРОЯТНОСТЬ ПРОБИТИЯ"
         }
-        return ArmorResult(label, effective, minPen, shell.nominalPenetrationMm,
+        return ArmorResult(label, mainEffective + screenEffective, minPen, shell.nominalPenetrationMm,
             maxPen, chance, ricochet, notes)
+    }
+
+    private fun probability(
+        shell: ShellProfile,
+        plate: ArmorPlate,
+        mainEffective: Double,
+        screenEffective: Double
+    ): Int {
+        fun chanceFor(required: Double): Int {
+            val low = shell.nominalPenetrationMm * (1.0 - shell.penetrationSpread)
+            val high = shell.nominalPenetrationMm * (1.0 + shell.penetrationSpread)
+            return when {
+                required.isInfinite() || required >= high -> 0
+                required <= low -> 100
+                else -> (((high - required) / (high - low)) * 100.0).toInt().coerceIn(0, 100)
+            }
+        }
+
+        if (plate.spacedArmorMm <= 0.0) return chanceFor(mainEffective)
+
+        return when (shell.kind) {
+            ShellKind.HEAT -> {
+                // HEAT loses the effective thickness of each penetrated layer, then
+                // 5% of remaining penetration per 10 cm of free flight after the first layer.
+                val lowStart = shell.nominalPenetrationMm * (1.0 - shell.penetrationSpread)
+                val highStart = shell.nominalPenetrationMm * (1.0 + shell.penetrationSpread)
+                fun heatPen(start: Double): Double {
+                    val afterScreen = start - screenEffective
+                    if (afterScreen <= 0.0) return afterScreen
+                    val afterGap = afterScreen * (1.0 - 0.05 * (plate.screenGapCm / 10.0))
+                    return afterGap - mainEffective
+                }
+                val low = heatPen(lowStart)
+                val high = heatPen(highStart)
+                when {
+                    high <= 0.0 -> 0
+                    low > 0.0 -> 100
+                    high == low -> 0
+                    else -> ((high / (high - low)) * 100.0).toInt().coerceIn(0, 100)
+                }
+            }
+            ShellKind.AP, ShellKind.APCR -> {
+                // A screen/module consumes penetration before the main armor check.
+                chanceFor(screenEffective + mainEffective)
+            }
+            ShellKind.HE -> 0
+        }
+    }
+
+    private fun effectiveThickness(thickness: Double, angleDeg: Double): Double {
+        val cosine = cos(angleDeg * PI / 180.0)
+        return if (cosine <= 0.0) Double.POSITIVE_INFINITY else thickness / cosine
     }
 
     fun mechanicsVersion(): String = VERSION
 }
 
-/** Catalog entry; null armor values mean that verified plate geometry is not yet available. */
+/** Catalog entry; null armor values mean verified plate geometry is not yet available. */
 data class BlitzTank(
     val id: String,
     val name: String,
@@ -133,10 +185,7 @@ data class BlitzTank(
     val turretFrontMm: Double? = null
 )
 
-/**
- * Seed records are navigation examples, NOT a complete or authoritative tank database.
- * The full 26.12 catalog must be imported from a verified dataset before release.
- */
+/** Seed records are navigation examples, NOT a complete or authoritative tank database. */
 object BlitzTankCatalog {
     const val TARGET_VERSION = "26.12"
     val seed = listOf(
