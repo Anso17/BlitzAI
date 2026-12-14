@@ -56,7 +56,7 @@ class Armor3DView(context: Context) : GLSurfaceView(context) {
     private class TankRenderer : GLSurfaceView.Renderer {
         @Volatile var rotationY = -28f
         @Volatile var rotationX = 18f
-        @Volatile var selectedPlate = "Лоб корпуса"
+        @Volatile var selectedPlate = ""
         private var program = 0
         private var positionHandle = 0
         private var colorHandle = 0
