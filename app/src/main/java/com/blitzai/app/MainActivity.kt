@@ -110,10 +110,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     engine = created
                     conversation = created.createConversation(
                         ConversationConfig(systemInstruction = Contents.of(
-                            "Ты Blitz AI — русскоязычный тренер по World of Tanks Blitz. " +
-                            "Давай практичные, конкретные советы по позиционированию, броне, " +
-                            "пробитию, мини-карте и принятию решений. Не выдумывай характеристики " +
-                            "танков, если не уверен; отмечай неопределённость."
+                            "Ты — Blitz AI, русскоязычный тренер по World of Tanks Blitz. Отвечай естественно, короткими абзацами, без случайных цифр, звёздочек и псевдотаблиц. Не выдумывай характеристики, урон, пробитие, перезарядку, позиции и механику. Если не уверен — прямо скажи об этом и попроси уточнить танк, карту или ситуацию. Давай практические советы с учётом класса танка, укрытий, мини-карты и поддержки союзников."
                         ))
                     )
                     _state.update { it.copy(status = "Gemma 4 E2B-it готова · офлайн", ready = true, error = null) }
@@ -245,15 +242,15 @@ fun BlitzAiApp() {
                     Text("BLITZ", color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Text(" AI", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.weight(1f))
-                    Text("v0.3.0 · LOCAL AI", color = Secondary, fontSize = 9.sp)
+                    Text("v0.4.0 · LOCAL AI", color = Secondary, fontSize = 9.sp)
                 }
                 Spacer(Modifier.height(14.dp))
                 when (selected) {
                     Section.HOME -> HomeScreen(onCoach = { selected = Section.COACH })
                     Section.COACH -> CoachScreen()
-                    Section.TACTICS -> SimpleScreen("Тактический центр", "Следующим этапом добавим карты, позиции и сценарии боя.")
-                    Section.STATS -> SimpleScreen("Статистика игрока", "Следующим этапом добавим ручной ввод и импорт результатов боёв.")
-                    Section.TANKS -> SimpleScreen("База танков", "Следующим этапом добавим характеристики машин, броню и орудия.")
+                    Section.TACTICS -> TacticsScreen()
+                    Section.STATS -> StatsScreen()
+                    Section.TANKS -> TanksScreen()
                 }
             }
             NavigationBar(containerColor = Panel) {
@@ -341,4 +338,55 @@ private fun SimpleScreen(title: String, description: String) {
     Text(title, color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(12.dp))
     Text(description, color = Secondary, fontSize = 14.sp)
+}
+
+
+@Composable private fun TacticsScreen() {
+ var map by remember { mutableStateOf("Малиновка") }
+ var role by remember { mutableStateOf("Тяжёлый") }
+ val maps = listOf("Малиновка","Энск","Рудники","Песчаная река","Миддлбург")
+ val advice = when(map + role) {
+ "МалиновкаТяжёлый" -> "Не пересекай открытое поле один. Играй с группой от укрытий и рельефа."
+ "МалиновкаСредний" -> "Борись за холм вместе с союзниками, сохраняй путь отхода и контролируй мини-карту."
+ "МалиновкаЛёгкий" -> "Собирай раннюю информацию с безопасного маршрута, не стой на гребне под огнём."
+ "ЭнскТяжёлый" -> "Танкуй за углами, выезжай на выстрел и откатывайся. Не открывайся нескольким стволам."
+ "ЭнскСредний" -> "Поддерживай тяжёлых и наказывай борта, не заезжай первым в узкий коридор."
+ "РудникиСредний" -> "Борись за центральную высоту, но не оставайся без поддержки союзников."
+ else -> "Используй рельеф и укрытия, действуй рядом с союзниками. Меняй позицию, если направление проиграно."
+ }
+ Column(Modifier.fillMaxSize()) {
+  Text("ТАКТИЧЕСКИЙ ЦЕНТР", color=Accent, fontSize=10.sp, fontWeight=FontWeight.Bold)
+  Text("Карта и класс танка", color=MainText, fontSize=22.sp, fontWeight=FontWeight.Bold)
+  Text("КАРТА", color=Secondary, fontSize=10.sp)
+  maps.forEach { m -> FilterChip(selected=map==m,onClick={map=m},label={Text(m)}) }
+  Spacer(Modifier.height(8.dp)); Text("КЛАСС", color=Secondary, fontSize=10.sp)
+  Row { listOf("Лёгкий","Средний","Тяжёлый","ПТ-САУ").forEach { t -> FilterChip(selected=role==t,onClick={role=t},label={Text(t,fontSize=10.sp)}) } }
+  Card(colors=CardDefaults.cardColors(containerColor=Panel)) { Text(advice,Modifier.padding(14.dp),color=MainText) }
+  Text("Базовые рекомендации. Учитывай сторону появления, составы команд и ход боя.",color=Secondary,fontSize=10.sp)
+ }
+}
+@Composable private fun StatsScreen() {
+ var damage by remember { mutableStateOf("") }; var wins by remember { mutableIntStateOf(0) }; var battles by remember { mutableIntStateOf(0) }; var totalDamage by remember { mutableIntStateOf(0) }
+ var victory by remember { mutableStateOf(true) }
+ Column(Modifier.fillMaxSize()) {
+  Text("СТАТИСТИКА ИГРОКА",color=Accent,fontSize=10.sp,fontWeight=FontWeight.Bold)
+  Text("Ручной учёт боёв",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
+  Text("Бои: " + battles + "    Победы: " + wins + "    Винрейт: " + (if(battles==0) 0 else wins*100/battles) + "%",color=MainText)
+  Text("Средний урон: " + (if(battles==0) 0 else totalDamage/battles),color=MainText)
+  OutlinedTextField(value=damage,onValueChange={damage=it.filter { ch -> ch.isDigit() }.take(5)},label={Text("Урон за бой")},keyboardOptions=KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number),singleLine=true)
+  Row { FilterChip(selected=victory,onClick={victory=true},label={Text("Победа")}); FilterChip(selected=!victory,onClick={victory=false},label={Text("Поражение")}) }
+  Button(onClick={ val d=damage.toIntOrNull(); if(d!=null){battles++;if(victory)wins++;totalDamage+=d;damage=""} },enabled=damage.toIntOrNull()!=null) { Text("Добавить бой") }
+  Text("Данные хранятся в памяти экрана до закрытия приложения. Автоматического импорта аккаунта пока нет.",color=Secondary,fontSize=10.sp)
+ }
+}
+@Composable private fun TanksScreen() {
+ val names = listOf("ИС-7 · СССР · тяжёлый","Объект 268 · СССР · ПТ-САУ","Т-62А · СССР · средний","E 100 · Германия · тяжёлый","Maus · Германия · тяжёлый","Leopard 1 · Германия · средний","T110E5 · США · тяжёлый","Sheridan · США · лёгкий","AMX 50 B · Франция · тяжёлый","Bat.-Châtillon 25 t · Франция · средний","STB-1 · Япония · средний","Progetto 65 · Италия · средний","Kranvagn · Швеция · тяжёлый","Strv 103B · Швеция · ПТ-САУ","WZ-111 5A · Китай · тяжёлый","121 · Китай · средний","Объект 140 · СССР · средний","Grille 15 · Германия · ПТ-САУ","FV4005 · Великобритания · ПТ-САУ","M48 Patton · США · средний")
+ var query by remember { mutableStateOf("") }
+ Column(Modifier.fillMaxSize()) {
+  Text("СПРАВОЧНИК ТЕХНИКИ",color=Accent,fontSize=10.sp,fontWeight=FontWeight.Bold)
+  Text("Танки X уровня",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
+  OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth(),placeholder={Text("Поиск по названию или нации")},singleLine=true)
+  LazyColumn { items(names.filter { it.contains(query,true) }) { name -> Card(Modifier.fillMaxWidth().padding(vertical=3.dp),colors=CardDefaults.cardColors(containerColor=Panel)) { Text(name,Modifier.padding(12.dp),color=MainText) } } }
+  Text("Это стартовый список техники. Точные ТТХ добавим отдельным проверенным справочником: характеристики меняются с обновлениями.",color=Secondary,fontSize=10.sp)
+ }
 }
