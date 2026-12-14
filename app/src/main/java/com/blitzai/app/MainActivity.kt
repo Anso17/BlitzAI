@@ -1,28 +1,58 @@
-
 package com.blitzai.app
 
+import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 private val Bg = Color(0xFF0B100E)
 private val Panel = Color(0xFF17201B)
 private val Accent = Color(0xFFA6D34F)
 private val Secondary = Color(0xFF91A096)
 private val MainText = Color(0xFFF0F4EF)
+private const val MODEL_NAME = "gemma-4-E2B-it.litertlm"
+private const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
+private const val MIN_MODEL_BYTES = 2_400_000_000L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,78 +62,172 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Section(val title: String, val symbol: String) {
-    HOME("Главная", "⌂"),
-    COACH("ИИ-тренер", "✦"),
-    TACTICS("Тактика", "⌖"),
-    STATS("Статистика", "▥"),
-    TANKS("Танки", "▣")
+    HOME("Главная", "⌂"), COACH("ИИ-тренер", "✦"), TACTICS("Тактика", "⌖"),
+    STATS("Статистика", "▥"), TANKS("Танки", "▣")
+}
+
+data class ChatLine(val id: Long, val fromUser: Boolean, val text: String)
+data class ChatState(
+    val status: String = "Проверяем локальную модель…",
+    val downloading: Boolean = false,
+    val progress: Int = 0,
+    val ready: Boolean = false,
+    val busy: Boolean = false,
+    val lines: List<ChatLine> = emptyList(),
+    val error: String? = null
+)
+
+class ChatViewModel(app: Application) : AndroidViewModel(app) {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val dispatcher = executor.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val mutex = Mutex()
+    private var engine: Engine? = null
+    private var conversation: Conversation? = null
+    private val _state = MutableStateFlow(ChatState())
+    val state: StateFlow<ChatState> = _state.asStateFlow()
+
+    init { prepareModel() }
+
+    private fun prepareModel() {
+        scope.launch {
+            mutex.withLock {
+                val model = File(getApplication<Application>().filesDir, MODEL_NAME)
+                try {
+                    if (!model.exists() || model.length() < MIN_MODEL_BYTES) {
+                        downloadModel(model)
+                    }
+                    _state.update { it.copy(status = "Загружаем Gemma в память…", downloading = false, progress = 100) }
+                    val created = Engine(EngineConfig(
+                        modelPath = model.absolutePath,
+                        cacheDir = getApplication<Application>().cacheDir.absolutePath
+                    ))
+                    try {
+                        created.initialize()
+                        engine = created
+                    } catch (e: Exception) {
+                        // Do not close an engine whose initialize() failed.
+                        throw e
+                    }
+                    conversation = checkNotNull(engine).createConversation(
+                        ConversationConfig(systemInstruction = Contents.of(
+                            "Ты Blitz AI — русскоязычный тренер по World of Tanks Blitz. " +
+                            "Давай практичные, конкретные советы по позиционированию, броне, " +
+                            "пробитию, мини-карте и принятию решений. Не выдумывай характеристики " +
+                            "танков, если не уверен; отмечай неопределённость."
+                        ))
+                    )
+                    _state.update { it.copy(status = "Gemma 4 E2B-it готова · офлайн", ready = true, error = null) }
+                } catch (e: Exception) {
+                    _state.update { it.copy(status = "Не удалось запустить модель", downloading = false, ready = false, error = e.message ?: e.javaClass.simpleName) }
+                }
+            }
+        }
+    }
+
+    private fun downloadModel(destination: File) {
+        _state.update { it.copy(status = "Скачиваем Gemma 4 · около 2,6 ГБ", downloading = true, progress = 0) }
+        val temp = File(destination.parentFile, "$MODEL_NAME.part")
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "BlitzAI-Android")
+                connect()
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) error("Сервер модели ответил HTTP $code")
+            val total = connection.contentLengthLong
+            connection.inputStream.use { input ->
+                temp.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(1024 * 1024)
+                    var count: Int
+                    var downloaded = 0L
+                    while (input.read(buffer).also { count = it } != -1) {
+                        output.write(buffer, 0, count)
+                        downloaded += count
+                        if (total > 0) {
+                            val percent = ((downloaded * 100) / total).toInt().coerceIn(0, 99)
+                            _state.update { it.copy(progress = percent, status = "Скачиваем Gemma · ${percent}%") }
+                        }
+                    }
+                }
+            }
+            if (temp.length() < MIN_MODEL_BYTES) error("Файл модели неполный: ${temp.length()} байт. Проверь интернет и свободное место.")
+            if (destination.exists()) destination.delete()
+            if (!temp.renameTo(destination)) error("Не удалось сохранить файл модели")
+        } finally {
+            connection?.disconnect()
+            if (temp.exists() && temp.length() < MIN_MODEL_BYTES) temp.delete()
+        }
+    }
+
+    fun send(text: String) {
+        val prompt = text.trim()
+        if (prompt.isEmpty() || !_state.value.ready || _state.value.busy) return
+        val userLine = ChatLine(System.nanoTime(), true, prompt)
+        val answerLine = ChatLine(System.nanoTime() + 1, false, "")
+        _state.update { it.copy(lines = it.lines + userLine + answerLine, busy = true, error = null) }
+        scope.launch {
+            try {
+                val flow = checkNotNull(conversation).sendMessageAsync(prompt)
+                flow.collect { chunk ->
+                    val piece = chunk.toString()
+                    _state.update { current ->
+                        val updated = current.lines.toMutableList()
+                        val last = updated.lastOrNull()
+                        if (last != null && !last.fromUser) updated[updated.lastIndex] = last.copy(text = last.text + piece)
+                        current.copy(lines = updated)
+                    }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: "Ошибка генерации") }
+            } finally {
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        scope.launch {
+            conversation?.close()
+            conversation = null
+            engine?.close()
+            engine = null
+            executor.shutdown()
+        }.invokeOnCompletion { scope.cancel() }
+        super.onCleared()
+    }
 }
 
 @Composable
 fun BlitzAiApp() {
     var selected by remember { mutableStateOf(Section.HOME) }
-
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Accent,
-            background = Bg,
-            surface = Panel,
-            onBackground = MainText,
-            onSurface = MainText
-        )
-    ) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel, onBackground = MainText, onSurface = MainText)) {
         Column(Modifier.fillMaxSize().background(Bg)) {
-            Column(
-                Modifier.weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
-            ) {
+            Column(Modifier.weight(1f).padding(horizontal = 18.dp, vertical = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("BLITZ", color = Accent, fontSize = 27.sp,
-                        fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                    Spacer(Modifier.width(7.dp))
-                    Text("AI", color = MainText, fontSize = 27.sp,
-                        fontWeight = FontWeight.Black)
+                    Text("BLITZ", color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Black)
+                    Text(" AI", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.weight(1f))
-                    Text("v0.1.0  •  ALPHA", color = Secondary, fontSize = 10.sp)
+                    Text("v0.2.0 · LOCAL AI", color = Secondary, fontSize = 9.sp)
                 }
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(14.dp))
                 when (selected) {
-                    Section.HOME -> HomeScreen()
+                    Section.HOME -> HomeScreen(onCoach = { selected = Section.COACH })
                     Section.COACH -> CoachScreen()
-                    Section.TACTICS -> PlaceholderScreen(
-                        "Тактический центр",
-                        "Здесь появятся карты, направления атаки, позиции и разбор боевых ситуаций."
-                    )
-                    Section.STATS -> PlaceholderScreen(
-                        "Статистика игрока",
-                        "Здесь появятся процент побед, средний урон, динамика результатов и эффективность по танкам."
-                    )
-                    Section.TANKS -> PlaceholderScreen(
-                        "База танков",
-                        "Здесь будут характеристики машин, броня, орудия, пробитие и рекомендации по оборудованию."
-                    )
+                    Section.TACTICS -> SimpleScreen("Тактический центр", "Следующим этапом добавим карты, позиции и сценарии боя.")
+                    Section.STATS -> SimpleScreen("Статистика игрока", "Следующим этапом добавим ручной ввод и импорт результатов боёв.")
+                    Section.TANKS -> SimpleScreen("База танков", "Следующим этапом добавим характеристики машин, броню и орудия.")
                 }
             }
-            NavigationBar(
-                containerColor = Panel,
-                contentColor = MainText,
-                windowInsets = WindowInsets.navigationBars
-            ) {
+            NavigationBar(containerColor = Panel) {
                 Section.entries.forEach { section ->
-                    NavigationBarItem(
-                        selected = selected == section,
-                        onClick = { selected = section },
-                        icon = { Text(section.symbol, fontSize = 19.sp) },
-                        label = { Text(section.title, fontSize = 9.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Accent,
-                            selectedTextColor = Accent,
-                            indicatorColor = Color(0xFF293622),
-                            unselectedIconColor = Secondary,
-                            unselectedTextColor = Secondary
-                        )
-                    )
+                    NavigationBarItem(selected = selected == section, onClick = { selected = section },
+                        icon = { Text(section.symbol, fontSize = 18.sp) },
+                        label = { Text(section.title, fontSize = 9.sp, maxLines = 1) })
                 }
             }
         }
@@ -111,141 +235,77 @@ fun BlitzAiApp() {
 }
 
 @Composable
-private fun HomeScreen() {
-    Eyebrow("БОЕВОЙ ЦЕНТР")
+private fun HomeScreen(onCoach: () -> Unit) {
+    Text("БОЕВОЙ ЦЕНТР", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
-    Text("Добро пожаловать.", color = MainText, fontSize = 25.sp,
-        fontWeight = FontWeight.Bold)
+    Text("Добро пожаловать.", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
     Text("Твой персональный помощник в Blitz.", color = Secondary, fontSize = 13.sp)
-    Spacer(Modifier.height(24.dp))
-
-    Column(
-        Modifier.fillMaxWidth().background(
-            Panel, RoundedCornerShape(18.dp)
-        ).padding(20.dp)
-    ) {
-        Text("BLITZ AI COACH", color = Accent, fontSize = 11.sp,
-            fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-        Spacer(Modifier.height(12.dp))
-        Text("Стань сильнее\nв каждом бою.", color = MainText,
-            fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        Text("Анализируй. Учись. Побеждай.", color = Secondary, fontSize = 13.sp)
-    }
-
-    Spacer(Modifier.height(24.dp))
-    SectionHeading("МОИ ПОКАЗАТЕЛИ", "Подключение статистики — следующий этап")
-    Spacer(Modifier.height(12.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatCard("ПОБЕДЫ", "—", Modifier.weight(1f))
-        StatCard("СРЕДНИЙ УРОН", "—", Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatCard("БОИ", "—", Modifier.weight(1f))
-        StatCard("РЕЙТИНГ", "—", Modifier.weight(1f))
-    }
-
-    Spacer(Modifier.height(24.dp))
-    SectionHeading("ВОЗМОЖНОСТИ", null)
-    Spacer(Modifier.height(12.dp))
-    FeatureCard("✦", "ИИ-тренер", "Разбор боёв и персональные советы")
-    FeatureCard("⌖", "Тактический помощник", "Позиции и решения на карте")
-    FeatureCard("▣", "База танков", "Броня, орудия и оборудование")
-    FeatureCard("▥", "Аналитика", "История результатов и слабые стороны")
-    Spacer(Modifier.height(12.dp))
-    Text("BLITZ AI  •  DEVELOPMENT BUILD", color = Secondary, fontSize = 10.sp)
-}
-
-@Composable
-private fun CoachScreen() {
-    Eyebrow("ПЕРСОНАЛЬНЫЙ АНАЛИЗ")
-    Spacer(Modifier.height(8.dp))
-    Text("ИИ-тренер", color = MainText, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(8.dp))
-    Text(
-        "Помощник будет разбирать игровые ситуации, объяснять ошибки и предлагать, что улучшить.",
-        color = Secondary, fontSize = 14.sp, lineHeight = 21.sp
-    )
-    Spacer(Modifier.height(20.dp))
-    InfoCard("АНАЛИЗ СКРИНШОТА",
-        "Загрузка изображения и распознавание ситуации появятся после подключения модели компьютерного зрения.")
-    InfoCard("РАЗБОР РЕПЛЕЯ",
-        "Подготовим импорт реплеев и извлечение событий боя. Поддержка форматов будет проверяться на реальных файлах.")
-    InfoCard("ПЕРСОНАЛЬНЫЙ ПЛАН",
-        "На основе истории боёв тренер сможет находить повторяющиеся ошибки и предлагать упражнения.")
-    StatusPill("ИИ-МОДУЛЬ ЕЩЁ НЕ ПОДКЛЮЧЁН")
-}
-
-@Composable
-private fun PlaceholderScreen(title: String, description: String) {
-    Eyebrow("BLITZ AI / MODULE")
-    Spacer(Modifier.height(9.dp))
-    Text(title, color = MainText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(18.dp))
-    InfoCard("РАЗДЕЛ В РАЗРАБОТКЕ", description)
-    StatusPill("ПОДГОТОВЛЕН К РАСШИРЕНИЮ")
-}
-
-@Composable
-private fun Eyebrow(text: String) {
-    Text(text, color = Accent, fontSize = 10.sp,
-        fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-}
-
-@Composable
-private fun SectionHeading(title: String, subtitle: String?) {
-    Text(title, color = MainText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-    if (subtitle != null) {
-        Spacer(Modifier.height(4.dp))
-        Text(subtitle, color = Secondary, fontSize = 10.sp)
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), onClick = onCoach) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Text("BLITZ AI COACH", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("Спроси у Gemma, как выиграть следующий бой.", color = MainText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("Открыть ИИ-тренер →", color = Accent, fontSize = 13.sp)
+        }
     }
-}
-
-@Composable
-private fun StatCard(title: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier.background(Panel, RoundedCornerShape(14.dp)).padding(15.dp)
-    ) {
-        Text(title, color = Secondary, fontSize = 9.sp, letterSpacing = 0.5.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(value, color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun FeatureCard(icon: String, title: String, description: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 9.dp)
-            .background(Panel, RoundedCornerShape(13.dp)).padding(15.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(icon, color = Accent, fontSize = 23.sp)
-        Spacer(Modifier.width(14.dp))
-        Column {
-            Text(title, color = MainText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(3.dp))
-            Text(description, color = Secondary, fontSize = 11.sp)
+    Spacer(Modifier.height(18.dp))
+    Text("ВОЗМОЖНОСТИ", color = MainText, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
+    listOf("ИИ-тренер · локальная Gemma", "Тактика · следующий этап", "Статистика · следующий этап", "База танков · следующий этап").forEach {
+        Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Text(it, Modifier.padding(14.dp), color = MainText, fontSize = 13.sp)
         }
     }
 }
 
 @Composable
-private fun InfoCard(title: String, description: String) {
-    Column(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp)
-            .background(Panel, RoundedCornerShape(14.dp)).padding(17.dp)
-    ) {
-        Text(title, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+private fun CoachScreen(vm: ChatViewModel = viewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var input by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Text("ИИ-ТРЕНЕР", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text("Gemma 4 E2B-it", color = MainText, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text(state.status, color = Secondary, fontSize = 11.sp)
+        if (state.downloading) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(progress = { state.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = Accent)
+            Text("${state.progress}% · загрузка модели около 2,6 ГБ", color = Secondary, fontSize = 10.sp)
+        }
+        state.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 11.sp) }
+        Spacer(Modifier.height(10.dp))
+        if (state.lines.isEmpty()) {
+            Text("Привет! Я локальный тренер Blitz AI. Могу помочь с выбором позиции, игрой от брони, пробитием и тактикой.", color = MainText, fontSize = 14.sp)
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(state.lines, key = { it.id }) { line ->
+                Surface(color = if (line.fromUser) Color(0xFF293622) else Panel, shape = RoundedCornerShape(14.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(if (line.fromUser) "ТЫ" else "GEMMA", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(line.text.ifEmpty { if (state.busy && !line.fromUser) "Думаю…" else "" }, color = MainText, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
-        Text(description, color = Secondary, fontSize = 13.sp, lineHeight = 20.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
+                placeholder = { Text("Спроси о тактике…") }, singleLine = false,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                enabled = state.ready && !state.busy)
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { vm.send(input); input = "" }, enabled = state.ready && !state.busy && input.isNotBlank()) { Text("➤") }
+        }
     }
 }
 
 @Composable
-private fun StatusPill(text: String) {
-    Surface(color = Color(0xFF263322), shape = RoundedCornerShape(30.dp)) {
-        Text(text, Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-            color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-    }
+private fun SimpleScreen(title: String, description: String) {
+    Text("BLITZ AI / MODULE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(10.dp))
+    Text(title, color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(12.dp))
+    Text(description, color = Secondary, fontSize = 14.sp)
 }
