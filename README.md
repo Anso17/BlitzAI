@@ -1,67 +1,46 @@
 # Blitz AI
 
-Android companion app for Tanks Blitz (Lesta Games). The project is built as a native Android application with Kotlin and Jetpack Compose.
+Android companion app for Tanks Blitz (Lesta Games), built with Kotlin and Jetpack Compose.
 
-## Current build
+## Current development branch
 
-- Version: 0.3.0
-- Six sections: Home, AI Coach, Tactics, Statistics, Tanks, Armor Inspector
-- On-device AI integration: Gemma 4 E2B-it through Google's LiteRT-LM
-- Model is downloaded to the app's private storage on first opening the AI Coach
-- Existing model files are SHA-256 verified before reuse; new downloads are verified before installation
+- Branch: feature/client-tank-catalog
+- Client data source: Lesta Tanks Blitz client 26.12.1.189
+- Imported records: 739 vehicle-list entries
+- Asset: app/src/main/assets/tanks-client-catalog.json (~778 KB)
+- Catalog includes internal vehicle identifiers, nation, tier, class tags, hull armor zones, turret armor zones and model/collision-model references where present.
+- The Tanks screen and Armor Inspector now read this local asset through ClientTankCatalog.
 
-## Requirements
+## Important data limitations
 
-- JDK 17
-- Android SDK 36
-- Android Gradle Plugin 8.13.2
-- Gradle 8.13
-- Kotlin 2.4.21
+- 739 is the number of records in the client vehicle lists, not a verified count of unique player-available tanks. The list may include special, bot, legacy or otherwise nonstandard entries.
+- Internal localization keys are retained; localized display names are not yet resolved.
+- Armor values are preserved as client armor_N zones. Their exact physical placement (front/side/rear/roof) is not labeled until collision geometry is parsed.
+- YAML model parameters and collision-model references are imported/extracted, but the actual collision meshes are not yet decoded into an app-renderable 3D model.
+- The current OpenGL ES 2.0 model remains a generic schematic, not a tank-specific model.
+- Penetration results remain engineering estimates, not a server-equivalent ray simulation.
 
-## Build a debug APK
+## Build
 
-```bash
-gradle --no-daemon :app:assembleDebug
-```
+Run gradle --no-daemon :app:assembleDebug. GitHub Actions workflow Build Blitz AI APK uploads BlitzAI-debug-apk.
 
-Output:
+## Local AI
 
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
+The app includes Gemma 4 E2B-it through LiteRT-LM. First use requires downloading the approximately 2.59 GB model to private app storage; after download, inference is intended to run locally.
 
-## GitHub Actions
+## Other modules
 
-Open the Actions tab and run **Build Blitz AI APK** manually. Select the branch you want to build. The workflow uploads the APK as an artifact named `BlitzAI-debug-apk`. The build step retries transient dependency-download failures.
+Tactics and statistics are prototype modules. They do not read live battle state, game accounts, replays or screen capture. Tactical recommendations are scenario rules and curated guide links, not live match analysis.
 
-## Model download
+## Curated learning sources
 
-The app downloads the official `gemma-4-E2B-it.litertlm` file from the LiteRT Community Hugging Face repository. The model is approximately 2.59 GB; allow enough free storage for the download and model runtime. The first download requires internet. Chat inference is intended to run locally after the model is downloaded.
+- MAD MAKS — Baltic Shield: https://www.youtube.com/watch?v=lIMqm1LJIYU
+- MAD MAKS — Vineyards: https://www.youtube.com/watch?v=TUEDO4P7Uro
+- ProSkillWOTB: https://boosty.to/proskillwotb
+- XBaTuT_3_MuHyT: https://boosty.to/xbatut_3_muhyt
+- Macieejo — three-caliber rule: https://www.youtube.com/watch?v=KWALBb3VHs4
+- Flex1bleee — weak-spot examples: https://rutube.ru/video/1ef2047efc8d54b91ac3ab60559affd6/
 
-## Armor Inspector status (experimental branch)
-
-- Interactive OpenGL ES 2.0 3D schematic with finger orbit and selectable hull/turret armor faces.
-- The 3D object is a generic schematic, not an extracted model of any named tank. It must not be used as tank-specific geometry.
-- Penetration core implements documented Lesta rules for AP/APCR/HEAT/HE: ±5% penetration spread, normalization, two/three-caliber rules, 70° ricochet threshold, screen layers and HEAT air-gap loss.
-- The engine is an engineering estimate, not a full server simulation. Exact ray paths, per-plate tank geometry, shell distance falloff and HE splash damage are not yet modeled.
-- Tank catalog remains a small seed list; no full 723-tank data import has been verified.
-
-## Current limitations
-
-Tactics, Statistics, and Tanks are still prototype screens. The app does not connect to Wargaming accounts, read battle replays, or capture the game screen. It does not modify or control the game client. Model performance and device compatibility still need to be tested on the target phone.
-
-## Curated Tanks Blitz learning sources
-
-The tactical screen includes links to recent map breakdowns by MAD MAKS:
-- Baltic Shield: https://www.youtube.com/watch?v=lIMqm1LJIYU — description/timecodes indicate separate upper/lower spawn and vehicle-class sections.
-- Vineyards: https://www.youtube.com/watch?v=TUEDO4P7Uro — description/timecodes indicate separate upper/lower spawn and vehicle-class sections.
-
-Additional creator material reviewed for future coaching modules:
-- ProSkillWOTB: map awareness, evaluating the battle, class choices and current tank discussions: https://boosty.to/proskillwotb
-- XBaTuT_3_MuHyT: map positioning and difficult outnumbered endgames: https://boosty.to/xbatut_3_muhyt
-- Macieejo: practical three-caliber rule demonstration and weak-spot workflow: https://www.youtube.com/watch?v=KWALBb3VHs4
-- Flex1bleee: tank-by-tank weak-spot examples: https://rutube.ru/video/1ef2047efc8d54b91ac3ab60559affd6/
-
-Important: video descriptions and timestamps are source metadata, not a full transcript. Do not treat unviewed tactical routes or creator opinions as verified facts. Game mechanics such as penetration, normalization and ricochet must be checked against Lesta's official documentation before implementation.
-- Lesta penetration mechanics: https://lesta.ru/support/ru/products/tb/article/15409/
-- Lesta shell damage and module mechanics: https://lesta.ru/support/ru/products/tb/article/15412/
+Video descriptions and timestamps are metadata, not full transcripts. Mechanics must be checked against Lesta documentation:
+- https://lesta.ru/support/ru/products/tb/article/15409/
+- https://lesta.ru/support/ru/products/tb/article/15412/
