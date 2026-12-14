@@ -288,7 +288,7 @@ private fun HomeScreen(onCoach: () -> Unit) {
     Spacer(Modifier.height(18.dp))
     Text("ВОЗМОЖНОСТИ", color = MainText, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
-    listOf("ИИ-тренер · локальная Gemma", "Тактика · следующий этап", "Статистика · следующий этап", "База танков · следующий этап").forEach {
+    listOf("ИИ-тренер · локальная Gemma", "Тактика · сценарные рекомендации", "Статистика · ручной журнал боёв", "База танков · 739 записей клиента", "Броня · реальные XML-зоны, расчёт оценочный").forEach {
         Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = Panel)) {
             Text(it, Modifier.padding(14.dp), color = MainText, fontSize = 13.sp)
         }
@@ -589,6 +589,13 @@ if (map == "Виноградники") {
     val tank = catalog.firstOrNull { it.id == selectedTankId } ?: catalog.firstOrNull()
     val zones = if (turretSelected) tank?.turrets?.firstOrNull()?.armor.orEmpty() else tank?.hullArmor.orEmpty()
     val selectedArmor = zones.firstOrNull { it.id == selectedZone } ?: zones.firstOrNull()
+    LaunchedEffect(tank?.id) {
+        val initialZone = tank?.hullArmor?.firstOrNull()
+        if (initialZone != null) {
+            selectedZone = initialZone.id
+            thickness = initialZone.thicknessMm.toInt().toString()
+        }
+    }
     val plateThickness = thickness.toDoubleOrNull()
     val pen = penetration.toDoubleOrNull()
     val cal = caliber.toDoubleOrNull()
