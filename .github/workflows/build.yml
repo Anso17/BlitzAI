@@ -5,14 +5,16 @@ on:
     branches:
       - main
       - feature/armor-3d
-      - feature/armor-3d
+      - feature/client-tank-catalog
   workflow_dispatch:
   push:
     branches:
       - main
       - feature/armor-3d
-      - fix/build-gemma-integration\n      - feature/armor-inspector
+      - fix/build-gemma-integration
+      - feature/armor-inspector
       - feature/client-tank-catalog
+      - release/0.4.0-rc01
 
 permissions:
   contents: read
@@ -38,6 +40,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+
+      - name: Run armor regression tests
+        run: gradle --no-daemon :app:testDebugUnitTest
 
       - name: Build debug APK
         shell: bash
