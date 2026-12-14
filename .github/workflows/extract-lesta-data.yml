@@ -1,0 +1,44 @@
+name: Discover Lesta Tanks Blitz client resources
+
+on:
+  push:
+    branches:
+      - feature/lesta-client-discovery
+    paths:
+      - .github/workflows/extract-lesta-data.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Lesta archive indexer
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "git+https://github.com/OpenKorabli/lgc-download.git"
+
+      - name: Verify Lesta Tanks Blitz product and inspect latest client archive
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p discovery
+          lgc-download games | tee discovery/games.txt
+          lgc-download list WOTB.RU.PRODUCTION | tee discovery/version-and-parts.txt
+          lgc-download extract WOTB.RU.PRODUCTION client --list | tee discovery/client-file-index.txt
+
+      - name: Upload resource inventory (filenames only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: lesta-tanks-blitz-client-inventory
+          path: discovery/
+          if-no-files-found: error
+          retention-days: 7
