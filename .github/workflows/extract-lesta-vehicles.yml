@@ -1,6 +1,9 @@
 name: Extract Lesta Tanks Blitz vehicle data
 
 on:
+  push:
+    branches:
+      - feature/lesta-client-discovery
   workflow_dispatch:
   pull_request:
     branches:
