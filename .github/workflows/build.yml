@@ -12,6 +12,7 @@ on:
       - main
       - feature/armor-3d
       - fix/build-gemma-integration\n      - feature/armor-inspector
+      - feature/client-tank-catalog
 
 permissions:
   contents: read
