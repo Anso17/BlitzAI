@@ -6,6 +6,9 @@ on:
       - feature/lesta-client-discovery
     paths:
       - .github/workflows/extract-lesta-data.yml
+  pull_request:
+    branches:
+      - feature/armor-3d
   workflow_dispatch:
 
 permissions:
