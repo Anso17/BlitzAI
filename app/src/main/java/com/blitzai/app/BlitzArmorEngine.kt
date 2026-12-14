@@ -98,7 +98,7 @@ object BlitzArmorEngine {
 
         if (shell.kind == ShellKind.HE) {
             notes += "Для ОФ-снаряда этот экран показывает только геометрию брони: урон при непробитии и разлёт осколков не моделируются."
-            return ArmorResult("ОФ: требуется отдельная модель урона", mainEffective, minPen,
+            return ArmorResult("ОФ: требуется отдельная модель урона", mainEffective + screenEffective, minPen,
                 shell.nominalPenetrationMm, maxPen, 0, false, notes)
         }
 
