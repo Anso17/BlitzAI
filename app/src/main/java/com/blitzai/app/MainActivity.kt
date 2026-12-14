@@ -21,6 +21,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -406,6 +407,8 @@ private fun SimpleScreen(title: String, description: String) {
     var tank by remember { mutableStateOf(BlitzTankCatalog.seed.first()) }
     var plate by remember { mutableStateOf("Лоб корпуса") }
     var thickness by remember { mutableStateOf("120") }
+    var screenThickness by remember { mutableStateOf("0") }
+    var screenGap by remember { mutableStateOf("0") }
     var angle by remember { mutableFloatStateOf(30f) }
     var penetration by remember { mutableStateOf("220") }
     var caliber by remember { mutableStateOf("100") }
@@ -417,7 +420,7 @@ private fun SimpleScreen(title: String, description: String) {
         runCatching {
             BlitzArmorEngine.calculate(
                 ShellProfile("Выбранный снаряд", shell, pen, cal),
-                ArmorPlate(plate, plateThickness, angle.toDouble())
+                ArmorPlate(plate, plateThickness, angle.toDouble(), screenThickness.toDoubleOrNull() ?: 0.0, screenGap.toDoubleOrNull() ?: 0.0)
             )
         }.getOrNull()
     } else null
@@ -426,6 +429,9 @@ private fun SimpleScreen(title: String, description: String) {
         Text("BLITZ AI / ARMOR INSPECTOR", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Text("Инспектор брони", color = MainText, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Text("Расчётное ядро · Tanks Blitz ${BlitzArmorEngine.mechanicsVersion()}", color = Secondary, fontSize = 11.sp)
+        Text("3D-схема · вращай модель пальцем", color = Accent, fontSize = 10.sp)
+        AndroidView(factory = { context -> Armor3DView(context) }, update = { it.setSelectedPlate(plate) }, modifier = Modifier.fillMaxWidth().height(205.dp))
+        Text("Схематичная геометрия, не игровая модель конкретного танка.", color = Secondary, fontSize = 10.sp)
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
@@ -445,6 +451,8 @@ private fun SimpleScreen(title: String, description: String) {
                 OutlinedTextField(value = thickness, onValueChange = { thickness = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("Толщина листа, мм") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Text("Угол встречи: ${angle.toInt()}°", color = MainText)
                 Slider(value = angle, onValueChange = { angle = it }, valueRange = 0f..89f)
+                OutlinedTextField(value = screenThickness, onValueChange = { screenThickness = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("Толщина экрана/гусеницы, мм (0 если нет)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = screenGap, onValueChange = { screenGap = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("Зазор до основной брони, см") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             }
             item {
                 Text("АТАКУЮЩИЙ СНАРЯД", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
