@@ -345,51 +345,182 @@ private fun SimpleScreen(title: String, description: String) {
 }
 
 
+private data class BattleRecord(val damage: Int, val victory: Boolean, val survived: Boolean, val kills: Int, val tank: String)
+
 @Composable private fun TacticsScreen() {
- var map by remember { mutableStateOf("Малиновка") }
- var role by remember { mutableStateOf("Тяжёлый") }
- val maps = listOf("Малиновка","Энск","Рудники","Песчаная река","Миддлбург")
- val advice = when(map + role) {
- "МалиновкаТяжёлый" -> "Не пересекай открытое поле один. Играй с группой от укрытий и рельефа."
- "МалиновкаСредний" -> "Борись за холм вместе с союзниками, сохраняй путь отхода и контролируй мини-карту."
- "МалиновкаЛёгкий" -> "Собирай раннюю информацию с безопасного маршрута, не стой на гребне под огнём."
- "ЭнскТяжёлый" -> "Танкуй за углами, выезжай на выстрел и откатывайся. Не открывайся нескольким стволам."
- "ЭнскСредний" -> "Поддерживай тяжёлых и наказывай борта, не заезжай первым в узкий коридор."
- "РудникиСредний" -> "Борись за центральную высоту, но не оставайся без поддержки союзников."
- else -> "Используй рельеф и укрытия, действуй рядом с союзниками. Меняй позицию, если направление проиграно."
- }
- Column(Modifier.fillMaxSize()) {
-  Text("ТАКТИЧЕСКИЙ ЦЕНТР", color=Accent, fontSize=10.sp, fontWeight=FontWeight.Bold)
-  Text("Карта и класс танка", color=MainText, fontSize=22.sp, fontWeight=FontWeight.Bold)
-  Text("КАРТА", color=Secondary, fontSize=10.sp)
-  maps.forEach { m -> FilterChip(selected=map==m,onClick={map=m},label={Text(m)}) }
-  Spacer(Modifier.height(8.dp)); Text("КЛАСС", color=Secondary, fontSize=10.sp)
-  Row { listOf("Лёгкий","Средний","Тяжёлый","ПТ-САУ").forEach { t -> FilterChip(selected=role==t,onClick={role=t},label={Text(t,fontSize=10.sp)}) } }
-  Card(colors=CardDefaults.cardColors(containerColor=Panel)) { Text(advice,Modifier.padding(14.dp),color=MainText) }
-  Text("Базовые рекомендации. Учитывай сторону появления, составы команд и ход боя.",color=Secondary,fontSize=10.sp)
- }
+    var map by remember { mutableStateOf("Малиновка") }
+    var role by remember { mutableStateOf("Тяжёлый") }
+    var phase by remember { mutableStateOf("Начало") }
+    var hp by remember { mutableFloatStateOf(75f) }
+    var enemyAdvantage by remember { mutableStateOf(false) }
+    var alliesNearby by remember { mutableStateOf(true) }
+    var flankLost by remember { mutableStateOf(false) }
+    val maps = listOf("Малиновка", "Энск", "Рудники", "Песчаная река", "Миддлбург")
+    val mapHint = when (map) {
+        "Малиновка" -> "Открытая карта: не пересекай простреливаемые поля без укрытия. Контролируй рельеф и кусты."
+        "Энск" -> "Городская карта: используй углы зданий, не выезжай под несколько стволов и следи за обходом."
+        "Рудники" -> "Важны высота и контроль центра. Не отдавай позицию без размена или поддержки."
+        "Песчаная река" -> "Много открытых прострелов и рельефа. Не задерживайся на гребне после выстрела."
+        else -> "Используй здания и рельеф для смены позиции. Не отделяйся от союзников на фланге."
+    }
+    val priority = when {
+        hp <= 20f -> "Критический запас прочности: прекрати размен HP. Уйди за надёжное укрытие, сохрани танк для поздней стадии и стреляй только без ответного урона."
+        enemyAdvantage && !alliesNearby -> "Противник численно сильнее, а поддержки рядом нет: не принимай бой в одиночку. Отступи к союзникам и сократи число направлений, с которых по тебе могут стрелять."
+        flankLost -> "Фланг проигрывается: заранее отходи на следующую линию обороны. Не пытайся удержать позицию ценой гарантированного окружения."
+        hp <= 45f -> "Прочности мало: играй от перезарядки противника и укрытий. Не принимай размен один к одному, если он не даёт решающего преимущества."
+        !alliesNearby -> "Ты оторвался от команды: проверь мини-карту и сблизься с союзниками. Изолированная позиция опасна даже при преимуществе по HP."
+        else -> "Сохраняй поддержку союзников, проверяй мини-карту после каждого выстрела и меняй позицию, если направление перестало приносить пользу."
+    }
+    val roleHint = when (role) {
+        "Тяжёлый" -> "Роль: первая линия и размен от брони/укрытий. Не подставляй борта и не оставайся один против нескольких стволов."
+        "Средний" -> "Роль: поддержка и смена фланга. Наказывай противника, который занят союзником; не начинай одиночный пуш."
+        "Лёгкий" -> "Роль: разведка и контроль информации. Не стой на открытом месте ради урона; после обнаружения меняй позицию."
+        else -> "Роль: огневая поддержка. Держи дистанцию и пути отхода, не позволяй противнику безопасно сократить дистанцию."
+    }
+    Column(Modifier.fillMaxSize()) {
+        Text("ТАКТИЧЕСКИЙ ЦЕНТР", color=Accent, fontSize=10.sp, fontWeight=FontWeight.Bold)
+        Text("Сценарный помощник", color=MainText, fontSize=22.sp, fontWeight=FontWeight.Bold)
+        Text("Выбери условия боя — рекомендации пересчитываются сразу.", color=Secondary, fontSize=11.sp)
+        LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            item {
+                Text("КАРТА", color=Accent, fontSize=10.sp)
+                maps.chunked(2).forEach { pair -> Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    pair.forEach { m -> FilterChip(selected=map==m,onClick={map=m},label={Text(m,fontSize=10.sp)}) }
+                } }
+            }
+            item {
+                Text("КЛАСС ТАНКА", color=Accent, fontSize=10.sp)
+                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    listOf("Лёгкий","Средний","Тяжёлый","ПТ-САУ").forEach { t -> FilterChip(selected=role==t,onClick={role=t},label={Text(t,fontSize=10.sp)}) }
+                }
+            }
+            item {
+                Text("СТАДИЯ БОЯ", color=Accent, fontSize=10.sp)
+                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    listOf("Начало","Середина","Конец").forEach { p -> FilterChip(selected=phase==p,onClick={phase=p},label={Text(p,fontSize=10.sp)}) }
+                }
+                Text("ТВОЯ ПРОЧНОСТЬ: ${hp.toInt()}%", color=MainText, fontSize=11.sp)
+                Slider(value=hp,onValueChange={hp=it},valueRange=1f..100f)
+            }
+            item {
+                Text("ОБСТАНОВКА", color=Accent, fontSize=10.sp)
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=enemyAdvantage,onCheckedChange={enemyAdvantage=it})
+                    Text("У противника численное преимущество", color=MainText, fontSize=11.sp)
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=alliesNearby,onCheckedChange={alliesNearby=it})
+                    Text("Рядом есть союзники", color=MainText, fontSize=11.sp)
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=flankLost,onCheckedChange={flankLost=it})
+                    Text("Мой фланг теряется", color=MainText, fontSize=11.sp)
+                }
+            }
+            item {
+                Card(colors=CardDefaults.cardColors(containerColor=Panel)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("ПРИОРИТЕТНОЕ ДЕЙСТВИЕ", color=Accent, fontWeight=FontWeight.Bold, fontSize=11.sp)
+                        Text(priority, color=MainText, fontSize=14.sp)
+                        Divider(color=Secondary.copy(alpha=0.25f))
+                        Text("РОЛЬ ТАНКА", color=Accent, fontWeight=FontWeight.Bold, fontSize=11.sp)
+                        Text(roleHint, color=MainText, fontSize=12.sp)
+                        Divider(color=Secondary.copy(alpha=0.25f))
+                        Text("ОСОБЕННОСТИ КАРТЫ", color=Accent, fontWeight=FontWeight.Bold, fontSize=11.sp)
+                        Text(mapHint, color=MainText, fontSize=12.sp)
+                        Text("Стадия боя: $phase. Это набор тактических правил, а не анализ текущего матча или серверных данных.", color=Secondary, fontSize=10.sp)
+                    }
+                }
+            }
+        }
+    }
 }
+
 @Composable private fun StatsScreen() {
- val context=LocalContext.current
- val prefs=remember { context.getSharedPreferences("blitz_stats",0) }
- var damage by remember { mutableStateOf("") }
- var victory by remember { mutableStateOf(true) }
- var survived by remember { mutableStateOf(true) }
- var revision by remember { mutableIntStateOf(0) }
- val records=remember(revision) { prefs.getString("records","").orEmpty().split(";").filter{it.isNotBlank()}.mapNotNull { row -> val p=row.split(","); if(p.size!=3) null else runCatching { Triple(p[0].toInt(),p[1]=="1",p[2]=="1") }.getOrNull() } }
- val count=records.size; val wins=records.count{it.second}; val avg=if(count==0) 0 else records.sumOf{it.first}/count
- Column(Modifier.fillMaxSize()) {
-  Text("СТАТИСТИКА ИГРОКА",color=Accent,fontSize=10.sp,fontWeight=FontWeight.Bold)
-  Text("Результаты боёв",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
-  Text("Бои: " + count + " · Победы: " + wins + " · Винрейт: " + (if(count==0) 0 else wins*100/count) + "%",color=MainText)
-  Text("Средний урон: " + avg + " · Выживаемость: " + (if(count==0) 0 else records.count{it.third}*100/count) + "%",color=MainText)
-  Spacer(Modifier.height(12.dp)); Text("ДОБАВИТЬ БОЙ",color=Accent,fontWeight=FontWeight.Bold,fontSize=11.sp)
-  OutlinedTextField(value=damage,onValueChange={damage=it.filter{ch->ch.isDigit()}.take(5)},modifier=Modifier.fillMaxWidth(),label={Text("Нанесённый урон")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
-  Row { FilterChip(selected=victory,onClick={victory=true},label={Text("Победа")}); FilterChip(selected=!victory,onClick={victory=false},label={Text("Поражение")}); FilterChip(selected=survived,onClick={survived=!survived},label={Text(if(survived) "Выжил" else "Уничтожен")}) }
-  Button(onClick={val d=damage.toIntOrNull(); if(d!=null){val old=prefs.getString("records","").orEmpty();val row=d.toString()+","+(if(victory)"1" else "0")+","+(if(survived)"1" else "0");prefs.edit().putString("records",if(old.isBlank()) row else old+";"+row).apply();revision++;damage=""}},enabled=damage.toIntOrNull()!=null,modifier=Modifier.fillMaxWidth()){Text("Сохранить бой")}
-  Row(verticalAlignment=Alignment.CenterVertically){Text("Последние бои",color=MainText,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={prefs.edit().remove("records").apply();revision++},enabled=count>0){Text("Сбросить")}}
-  LazyColumn(Modifier.weight(1f)){items(records.takeLast(30).reversed()){b->Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){Text(if(b.second)"ПОБЕДА" else "ПОРАЖЕНИЕ",color=if(b.second)Accent else Color(0xFFFF8A80),modifier=Modifier.weight(1f),fontSize=11.sp);Text("Урон: "+b.first+" · "+(if(b.third)"выжил" else "уничтожен"),color=Secondary,fontSize=11.sp)};HorizontalDivider(color=Panel)}}
- }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("blitz_stats", 0) }
+    var damage by remember { mutableStateOf("") }
+    var kills by remember { mutableStateOf("0") }
+    var tank by remember { mutableStateOf("ИС-7") }
+    var victory by remember { mutableStateOf(true) }
+    var survived by remember { mutableStateOf(true) }
+    var revision by remember { mutableIntStateOf(0) }
+    val tanks = listOf("ИС-7", "E 100", "Объект 140", "Leopard 1", "T110E5", "Другой")
+    val records = remember(revision) {
+        prefs.getString("records", "").orEmpty().split(";").filter { it.isNotBlank() }.mapNotNull { row ->
+            val p = row.split(",")
+            runCatching {
+                when (p.size) {
+                    3 -> BattleRecord(p[0].toInt(), p[1]=="1", p[2]=="1", 0, "Не указан")
+                    5 -> BattleRecord(p[0].toInt(), p[1]=="1", p[2]=="1", p[3].toInt(), p[4])
+                    else -> null
+                }
+            }.getOrNull()
+        }
+    }
+    val count = records.size
+    val wins = records.count { it.victory }
+    val avgDamage = if (count==0) 0 else records.sumOf { it.damage } / count
+    val avgKills = if (count==0) 0.0 else records.sumOf { it.kills }.toDouble() / count
+    val winRate = if (count==0) 0 else wins * 100 / count
+    val survival = if (count==0) 0 else records.count { it.survived } * 100 / count
+    Column(Modifier.fillMaxSize()) {
+        Text("СТАТИСТИКА ИГРОКА", color=Accent, fontSize=10.sp, fontWeight=FontWeight.Bold)
+        Text("Журнал боёв", color=MainText, fontSize=22.sp, fontWeight=FontWeight.Bold)
+        LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            item {
+                Card(colors=CardDefaults.cardColors(containerColor=Panel)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        Text("СВОДКА", color=Accent, fontWeight=FontWeight.Bold, fontSize=10.sp)
+                        Text("Боёв: $count  ·  Побед: $wins  ·  Винрейт: $winRate%", color=MainText)
+                        Text("Средний урон: $avgDamage  ·  Средние фраги: ${"%.2f".format(avgKills)}", color=MainText)
+                        Text("Выживаемость: $survival%", color=MainText)
+                    }
+                }
+            }
+            item {
+                Text("ДОБАВИТЬ БОЙ", color=Accent, fontWeight=FontWeight.Bold, fontSize=11.sp)
+                Text("ТАНК", color=Secondary, fontSize=10.sp)
+                tanks.chunked(3).forEach { row -> Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    row.forEach { t -> FilterChip(selected=tank==t,onClick={tank=t},label={Text(t,fontSize=10.sp)}) }
+                } }
+                OutlinedTextField(value=damage,onValueChange={damage=it.filter(Char::isDigit).take(5)},modifier=Modifier.fillMaxWidth(),label={Text("Нанесённый урон")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
+                OutlinedTextField(value=kills,onValueChange={kills=it.filter(Char::isDigit).take(2)},modifier=Modifier.fillMaxWidth(),label={Text("Уничтожено танков")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
+                Row {
+                    FilterChip(selected=victory,onClick={victory=true},label={Text("Победа")})
+                    FilterChip(selected=!victory,onClick={victory=false},label={Text("Поражение")})
+                    FilterChip(selected=survived,onClick={survived=true},label={Text("Выжил")})
+                    FilterChip(selected=!survived,onClick={survived=false},label={Text("Уничтожен")})
+                }
+                Button(onClick={
+                    val d=damage.toIntOrNull(); val k=kills.toIntOrNull()
+                    if(d!=null && k!=null) {
+                        val row=listOf(d.toString(),if(victory)"1" else "0",if(survived)"1" else "0",k.toString(),tank.replace(","," ")).joinToString(",")
+                        val old=prefs.getString("records","").orEmpty()
+                        prefs.edit().putString("records",if(old.isBlank()) row else "$old;$row").apply()
+                        revision++; damage=""; kills="0"
+                    }
+                },enabled=damage.toIntOrNull()!=null && kills.toIntOrNull()!=null,modifier=Modifier.fillMaxWidth()) { Text("Сохранить бой") }
+            }
+            item {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("ПОСЛЕДНИЕ БОИ", color=MainText, fontWeight=FontWeight.Bold, modifier=Modifier.weight(1f))
+                    TextButton(onClick={prefs.edit().remove("records").apply();revision++},enabled=count>0) { Text("Очистить") }
+                }
+            }
+            items(records.takeLast(50).reversed()) { b ->
+                Card(colors=CardDefaults.cardColors(containerColor=Panel)) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text(if(b.victory)"ПОБЕДА" else "ПОРАЖЕНИЕ", color=if(b.victory)Accent else Color(0xFFFF8A80), fontWeight=FontWeight.Bold, modifier=Modifier.weight(1f), fontSize=11.sp)
+                            Text(b.tank, color=Secondary, fontSize=10.sp)
+                        }
+                        Text("Урон: ${b.damage}  ·  Фраги: ${b.kills}  ·  ${if(b.survived)"выжил" else "уничтожен"}", color=MainText, fontSize=11.sp)
+                    }
+                }
+            }
+        }
+    }
 }
 @Composable private fun TanksScreen() {
  val names = listOf("ИС-7 · СССР · тяжёлый","Объект 268 · СССР · ПТ-САУ","Т-62А · СССР · средний","E 100 · Германия · тяжёлый","Maus · Германия · тяжёлый","Leopard 1 · Германия · средний","T110E5 · США · тяжёлый","Sheridan · США · лёгкий","AMX 50 B · Франция · тяжёлый","Bat.-Châtillon 25 t · Франция · средний","STB-1 · Япония · средний","Progetto 65 · Италия · средний","Kranvagn · Швеция · тяжёлый","Strv 103B · Швеция · ПТ-САУ","WZ-111 5A · Китай · тяжёлый","121 · Китай · средний","Объект 140 · СССР · средний","Grille 15 · Германия · ПТ-САУ","FV4005 · Великобритания · ПТ-САУ","M48 Patton · США · средний")
