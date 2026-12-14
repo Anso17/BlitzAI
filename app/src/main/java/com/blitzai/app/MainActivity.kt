@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -53,6 +54,7 @@ private val MainText = Color(0xFFF0F4EF)
 private const val MODEL_NAME = "gemma-4-E2B-it.litertlm"
 private const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
 private const val MIN_MODEL_BYTES = 2_400_000_000L
+private const val MODEL_SHA256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,13 +128,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun downloadModel(destination: File) {
-        _state.update { it.copy(status = "Скачиваем Gemma 4 · около 2,6 ГБ", downloading = true, progress = 0) }
+        _state.update { it.copy(status = "Скачиваем Gemma 4 · около 2,59 ГБ", downloading = true, progress = 0) }
         val temp = File(destination.parentFile, "$MODEL_NAME.part")
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 30_000
-                readTimeout = 60_000
+                readTimeout = 120_000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "BlitzAI-Android")
                 connect()
@@ -140,13 +142,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val code = connection.responseCode
             if (code !in 200..299) error("Сервер модели ответил HTTP $code")
             val total = connection.contentLengthLong
+            val digest = MessageDigest.getInstance("SHA-256")
+            var downloaded = 0L
             connection.inputStream.use { input ->
                 temp.outputStream().buffered().use { output ->
                     val buffer = ByteArray(1024 * 1024)
-                    var count: Int
-                    var downloaded = 0L
-                    while (input.read(buffer).also { count = it } != -1) {
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
                         output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
                         downloaded += count
                         if (total > 0) {
                             val percent = ((downloaded * 100) / total).toInt().coerceIn(0, 99)
@@ -155,12 +160,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            if (temp.length() < MIN_MODEL_BYTES) error("Файл модели неполный: ${temp.length()} байт. Проверь интернет и свободное место.")
-            if (destination.exists()) destination.delete()
+            if (downloaded < MIN_MODEL_BYTES) error("Файл модели неполный: $downloaded байт. Проверь интернет и свободное место.")
+            val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actualHash.equals(MODEL_SHA256, ignoreCase = true)) {
+                error("Контрольная сумма модели не совпала. Файл удалён, попробуй скачать заново.")
+            }
+            if (destination.exists() && !destination.delete()) error("Не удалось заменить старый файл модели")
             if (!temp.renameTo(destination)) error("Не удалось сохранить файл модели")
+            _state.update { it.copy(progress = 100) }
+        } catch (e: Exception) {
+            if (temp.exists()) temp.delete()
+            throw e
         } finally {
             connection?.disconnect()
-            if (temp.exists() && temp.length() < MIN_MODEL_BYTES) temp.delete()
         }
     }
 
