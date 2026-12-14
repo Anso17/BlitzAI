@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Section(val title: String, val symbol: String) {
     HOME("Главная", "⌂"), COACH("ИИ-тренер", "✦"), TACTICS("Тактика", "⌖"),
-    STATS("Статистика", "▥"), TANKS("Танки", "▣")
+    STATS("Статистика", "▥"), TANKS("Танки", "▣"), ARMOR("Броня", "⬡")
 }
 
 data class ChatLine(val id: Long, val fromUser: Boolean, val text: String)
@@ -251,7 +251,7 @@ fun BlitzAiApp() {
                     Section.COACH -> CoachScreen()
                     Section.TACTICS -> TacticsScreen()
                     Section.STATS -> StatsScreen()
-                    Section.TANKS -> TanksScreen()
+                    Section.TANKS -> TanksScreen()\n                    Section.ARMOR -> ArmorInspectorScreen()
                 }
             }
             NavigationBar(containerColor = Panel) {
@@ -398,4 +398,79 @@ private fun SimpleScreen(title: String, description: String) {
   LazyColumn { items(names.filter { it.contains(query,true) }) { name -> Card(Modifier.fillMaxWidth().padding(vertical=3.dp),colors=CardDefaults.cardColors(containerColor=Panel)) { Text(name,Modifier.padding(12.dp),color=MainText) } } }
   Text("Это стартовый список техники. Точные ТТХ добавим отдельным проверенным справочником: характеристики меняются с обновлениями.",color=Secondary,fontSize=10.sp)
  }
+}
+
+@Composable private fun ArmorInspectorScreen() {
+    var tank by remember { mutableStateOf(BlitzTankCatalog.seed.first()) }
+    var plate by remember { mutableStateOf("Лоб корпуса") }
+    var thickness by remember { mutableStateOf("120") }
+    var angle by remember { mutableFloatStateOf(30f) }
+    var penetration by remember { mutableStateOf("220") }
+    var caliber by remember { mutableStateOf("100") }
+    var shell by remember { mutableStateOf(ShellKind.AP) }
+    val plateThickness = thickness.toDoubleOrNull()
+    val pen = penetration.toDoubleOrNull()
+    val cal = caliber.toDoubleOrNull()
+    val result = if (plateThickness != null && pen != null && cal != null && plateThickness > 0 && pen > 0 && cal > 0) {
+        runCatching {
+            BlitzArmorEngine.calculate(
+                ShellProfile("Выбранный снаряд", shell, pen, cal),
+                ArmorPlate(plate, plateThickness, angle.toDouble())
+            )
+        }.getOrNull()
+    } else null
+
+    Column(Modifier.fillMaxSize()) {
+        Text("BLITZ AI / ARMOR INSPECTOR", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text("Инспектор брони", color = MainText, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("Расчётное ядро · Tanks Blitz ${BlitzArmorEngine.mechanicsVersion()}", color = Secondary, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Text("ТАНК-ЦЕЛЬ", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                BlitzTankCatalog.seed.forEach { item ->
+                    FilterChip(selected = tank.id == item.id, onClick = { tank = item }, label = { Text(item.name) })
+                }
+                Text("В каталоге пока демонстрационные записи. Это не полный список 723 машин.", color = Secondary, fontSize = 10.sp)
+            }
+            item {
+                Text("БРОНЕВОЙ ЛИСТ", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf("Лоб корпуса", "Борт", "Корма", "Башня", "Крыша").forEach {
+                        FilterChip(selected = plate == it, onClick = { plate = it }, label = { Text(it, fontSize = 10.sp) })
+                    }
+                }
+                OutlinedTextField(value = thickness, onValueChange = { thickness = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("Толщина листа, мм") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Text("Угол встречи: ${angle.toInt()}°", color = MainText)
+                Slider(value = angle, onValueChange = { angle = it }, valueRange = 0f..89f)
+            }
+            item {
+                Text("АТАКУЮЩИЙ СНАРЯД", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(ShellKind.AP, ShellKind.APCR, ShellKind.HEAT, ShellKind.HE).forEach {
+                        FilterChip(selected = shell == it, onClick = { shell = it }, label = { Text(it.name) })
+                    }
+                }
+                OutlinedTextField(value = penetration, onValueChange = { penetration = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("Номинальное пробитие, мм") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = caliber, onValueChange = { caliber = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("Калибр, мм") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("РЕЗУЛЬТАТ МОДЕЛИ", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        if (result == null) {
+                            Text("Введи корректные числовые параметры.", color = Secondary)
+                        } else {
+                            Text(result.result, color = if (result.estimatedChancePercent >= 70) Accent else Color(0xFFFFC56B), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("Приведённая броня: ${"%.1f".format(result.effectiveArmorMm)} мм", color = MainText)
+                            Text("Диапазон пробития: ${result.minimumPenetrationMm.toInt()}–${result.maximumPenetrationMm.toInt()} мм", color = MainText)
+                            Text("Расчётная вероятность: ${result.estimatedChancePercent}%", color = MainText)
+                            result.notes.forEach { Text("• $it", color = Secondary, fontSize = 10.sp) }
+                        }
+                    }
+                }
+                Text("Важно: это инженерная оценка по введённым параметрам, а не подтверждённая копия серверного движка. Геометрия листов, расстояние до экранов, типы боеприпасов и особые механики танков пока не загружены.", color = Secondary, fontSize = 10.sp)
+            }
+        }
+    }
 }
