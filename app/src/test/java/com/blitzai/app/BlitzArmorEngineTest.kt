@@ -74,7 +74,7 @@ class BlitzArmorEngineTest {
             ArmorPlate("plate", 40.0, 30.0)
         )
         assertTrue(result.notes.any { it.contains("двух калибров") })
-        assertEquals(20.0, result.effectiveArmorMm, 0.01)
+        assertEquals(40.0 / kotlin.math.cos(Math.toRadians(21.25)), result.effectiveArmorMm, 0.01)
     }
 
     @Test
