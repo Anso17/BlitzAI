@@ -55,4 +55,35 @@ class BlitzArmorEngineTest {
         assertEquals(120.0, result.effectiveArmorMm, 0.001)
         assertEquals(0, result.estimatedChancePercent)
     }
+
+    @Test
+    fun externalModuleDoesNotUseNormalizationOrRicochet() {
+        val result = BlitzArmorEngine.calculate(
+            ShellProfile("AP", ShellKind.AP, 200.0, 100.0),
+            ArmorPlate("track", 50.0, 75.0, isExternalModule = true)
+        )
+        assertFalse(result.ricochet)
+        assertEquals(50.0 / kotlin.math.cos(Math.toRadians(75.0)), result.effectiveArmorMm, 0.001)
+        assertTrue(result.estimatedChancePercent in 0..100)
+    }
+
+    @Test
+    fun twoCaliberRuleIncreasesApNormalization() {
+        val result = BlitzArmorEngine.calculate(
+            ShellProfile("AP", ShellKind.AP, 200.0, 100.0),
+            ArmorPlate("plate", 40.0, 30.0)
+        )
+        assertTrue(result.notes.any { it.contains("двух калибров") })
+        assertEquals(20.0, result.effectiveArmorMm, 0.01)
+    }
+
+    @Test
+    fun penetrationChanceIsZeroAtOrAboveMaximumRoll() {
+        val result = BlitzArmorEngine.calculate(
+            ShellProfile("AP", ShellKind.AP, 100.0, 50.0),
+            ArmorPlate("plate", 110.0, 0.0)
+        )
+        assertEquals(0, result.estimatedChancePercent)
+    }
+
 }
