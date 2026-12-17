@@ -25,6 +25,8 @@ data class ClientTank(
     val hullCollisionModel: String?,
     val hullModel: String?
 ) {
+    /** Secret/deprecated client entries remain available for lookup but are hidden from the normal catalog. */
+    val isHiddenOrDeprecated: Boolean get() = tags.any { it.equals("secret", true) || it.equals("deprecated", true) }
     val displayName: String get() = internalName.replace('_', ' ').replace('-', ' ')
     val nationName: String get() = when (nation) {
         "ussr" -> "СССР"
