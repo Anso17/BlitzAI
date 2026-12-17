@@ -541,9 +541,11 @@ if (map == "Виноградники") {
  val catalog = remember(context) { runCatching { ClientTankCatalog.load(context) }.getOrDefault(emptyList()) }
  var query by remember { mutableStateOf("") }
  var tier by remember { mutableIntStateOf(0) }
- val tiers = remember(catalog) { listOf(0) + catalog.map { it.tier }.filter { it > 0 }.distinct().sorted() }
- val filtered = remember(catalog, query, tier) {
-  catalog.filter { tank ->
+ var showHidden by remember { mutableStateOf(false) }
+ val visibleCatalog = remember(catalog, showHidden) { if (showHidden) catalog else catalog.filterNot { it.isHiddenOrDeprecated } }
+ val tiers = remember(visibleCatalog) { listOf(0) + visibleCatalog.map { it.tier }.filter { it > 0 }.distinct().sorted() }
+ val filtered = remember(visibleCatalog, query, tier) {
+  visibleCatalog.filter { tank ->
    (tier == 0 || tank.tier == tier) &&
    (tank.displayName.contains(query, true) || tank.nationName.contains(query, true) || tank.internalName.contains(query, true))
   }
@@ -551,8 +553,12 @@ if (map == "Виноградники") {
  Column(Modifier.fillMaxSize()) {
   Text("СПРАВОЧНИК ТЕХНИКИ",color=Accent,fontSize=10.sp,fontWeight=FontWeight.Bold)
   Text("Танки из клиента Lesta",color=MainText,fontSize=22.sp,fontWeight=FontWeight.Bold)
-  Text("Клиент ${ClientTankCatalog.CLIENT_VERSION} · записей: ${catalog.size}",color=Secondary,fontSize=10.sp)
+  Text("Клиент ${ClientTankCatalog.CLIENT_VERSION} · доступно: ${visibleCatalog.size} · всего записей: ${catalog.size}",color=Secondary,fontSize=10.sp)
   OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth(),placeholder={Text("Поиск по названию или нации")},singleLine=true)
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Checkbox(checked=showHidden,onCheckedChange={showHidden=it})
+   Text("Показывать скрытые/устаревшие записи",color=Secondary,fontSize=10.sp)
+  }
   Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
    tiers.forEach { t -> FilterChip(selected=tier==t,onClick={tier=t},label={Text(if(t==0)"Все" else "Ур. $t",fontSize=9.sp)}) }
   }
