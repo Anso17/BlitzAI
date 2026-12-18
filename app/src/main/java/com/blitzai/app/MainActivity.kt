@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -559,7 +561,7 @@ if (map == "Виноградники") {
    Checkbox(checked=showHidden,onCheckedChange={showHidden=it})
    Text("Показывать скрытые/устаревшие записи",color=Secondary,fontSize=10.sp)
   }
-  Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+  Row(modifier=Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
    tiers.forEach { t -> FilterChip(selected=tier==t,onClick={tier=t},label={Text(if(t==0)"Все" else "Ур. $t",fontSize=9.sp)}) }
   }
   if (catalog.isEmpty()) {
